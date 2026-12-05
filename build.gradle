@@ -34,7 +34,7 @@ ext {
 
 dependencies {
     implementation gradleApi()
-    implementation 'io.github.git-commit-id:git-commit-id-plugin-core:6.2.0'
+    implementation 'io.github.git-commit-id:git-commit-id-plugin-core:6.2.2'
 
     testImplementation 'org.junit.jupiter:junit-jupiter-params:5.11.3'
     testImplementation 'org.junit.jupiter:junit-jupiter-api:5.11.0'
