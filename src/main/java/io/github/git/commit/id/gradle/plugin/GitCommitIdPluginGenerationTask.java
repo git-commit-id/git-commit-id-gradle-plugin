@@ -65,11 +65,12 @@ import pl.project13.core.util.BuildFileChangeListener;
  * <p>The task is considered "up-to-date" unless
  * <ul>
  *   <li>the git references change (a new commit, a branch switch, a new or moved tag),</li>
+ *   <li>the repository changes from clean to dirty or vice versa,</li>
  *   <li>any of the plugin settings, the project name or the project version change, or</li>
  *   <li>the generated output file was modified or deleted.</li>
  * </ul>
- * Changes in the working tree or the git index (e.g. {@code git add}) on purpose do not trigger
- * a re-run.
+ * Further changes in an already dirty working tree or the git index (e.g. {@code git add}) on
+ * purpose do not trigger a re-run.
  */
 @CacheableTask
 public class GitCommitIdPluginGenerationTask extends DefaultTask {
@@ -103,6 +104,7 @@ public class GitCommitIdPluginGenerationTask extends DefaultTask {
     private final Property<String> projectName;
     private final Property<String> projectVersion;
     private final DirectoryProperty projectBaseDir;
+    private final Property<Boolean> repositoryDirty;
 
     /**
      * Creates the task and its (still unset) properties.
@@ -131,6 +133,7 @@ public class GitCommitIdPluginGenerationTask extends DefaultTask {
         this.projectName = objects.property(String.class);
         this.projectVersion = objects.property(String.class);
         this.projectBaseDir = objects.directoryProperty();
+        this.repositoryDirty = objects.property(Boolean.class);
     }
 
     /**
@@ -371,6 +374,19 @@ public class GitCommitIdPluginGenerationTask extends DefaultTask {
     @Internal
     public DirectoryProperty getProjectBaseDir() {
         return projectBaseDir;
+    }
+
+    /**
+     * If the repository currently has uncommitted changes. It is re-computed on every build and
+     * makes sure the task re-runs when the repository changes from clean to dirty (or vice versa),
+     * so that the generated {@code git.dirty} property does not get stale. Further changes in an
+     * already dirty working tree do not cause a re-run.
+     *
+     * @return If the repository currently has uncommitted changes
+     */
+    @Input
+    public Property<Boolean> getRepositoryDirty() {
+        return repositoryDirty;
     }
 
     /**

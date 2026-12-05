@@ -32,6 +32,7 @@ import org.gradle.api.provider.Provider;
 import org.gradle.api.tasks.SourceSet;
 import org.gradle.api.tasks.SourceSetContainer;
 import org.gradle.api.tasks.TaskProvider;
+import org.gradle.util.GradleVersion;
 import pl.project13.core.GitCommitIdExecutionException;
 import pl.project13.core.util.GenericFileManager;
 
@@ -146,6 +147,24 @@ public class GitCommitIdPlugin implements Plugin<Project> {
     }
 
     /**
+     * Creates a {@link Provider} that determines on every build if the repository is dirty.
+     * Gradle 6.1+ supports a {@code ValueSource}, which also gets re-computed when the
+     * configuration cache is used. Older versions of gradle (that do not support the
+     * configuration cache) fall back to a plain provider.
+     */
+    private static Provider<Boolean> createRepositoryDirtyProvider(
+            Project project,
+            DirectoryProperty dotGitDirectory,
+            Provider<Boolean> includeUntracked) {
+        if (GradleVersion.current().compareTo(GradleVersion.version("6.1")) >= 0) {
+            return GitDirtyStateValueSourceFactory.create(
+                project, dotGitDirectory, includeUntracked);
+        }
+        return project.provider(() -> GitDirtyState.isDirty(
+            dotGitDirectory.get().getAsFile(), includeUntracked.get()));
+    }
+
+    /**
      * Apply this plugin to the given target project.
      *
      * @param project The target project
@@ -217,6 +236,9 @@ public class GitCommitIdPlugin implements Plugin<Project> {
                 task.getProjectVersion().set(
                     project.provider(() -> String.valueOf(project.getVersion())));
                 task.getProjectBaseDir().set(project.getRootDir());
+                task.getRepositoryDirty().set(
+                    createRepositoryDirtyProvider(project, dotGitDirectory,
+                        gitSettings.getShouldUseNativeGit()));
             });
 
         // React to external plugins

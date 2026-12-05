@@ -1,6 +1,7 @@
 package io.github.git.commit.id.gradle.plugin
 
 import org.eclipse.jgit.api.Git
+import org.eclipse.jgit.api.ResetCommand
 import org.gradle.testkit.runner.GradleRunner
 import org.gradle.testkit.runner.TaskOutcome
 import org.junit.jupiter.api.Assertions
@@ -74,23 +75,42 @@ class GradleIntegrationTest extends AbstractGradleTest {
     }
 
     @Test
-    void changesInTheIndexOrWorkingTreeShouldNotRunThePluginAgain() {
+    void onlyChangesOfTheDirtyStateShouldRunThePluginAgain() {
         given: "a dummy project where the plugin already ran"
         def projectDir = temporaryFolder
         def runner = createRunner(projectDir)
         assertPluginExecuted(runner.build())
+        def generated = projectDir.toPath().resolve("build/git.properties").toFile()
+        Assertions.assertTrue(generated.readLines().contains("git.dirty=false"), generated.text)
 
-        when: "a file is changed in the working tree"
+        when: "an untracked file is added (which does not make the repository dirty)"
         new File(projectDir, "README.md") << "Hello World!\n"
 
         then: "the plugin should be up-to-date"
         assertPluginSkipped(runner.build())
 
-        when: "the file is added to the git index (but not committed)"
-        runGitAdd(projectDir, "README.md")
+        when: "a tracked file is changed (the repository becomes dirty)"
+        new File(projectDir, "settings.gradle") << "// a change\n"
 
-        then: "the plugin should still be up-to-date"
+        then: "the plugin should run again and report the repository as dirty"
+        assertPluginExecuted(runner.build())
+        Assertions.assertTrue(generated.readLines().contains("git.dirty=true"), generated.text)
+
+        when: "the already dirty working tree is changed further and added to the git index"
+        new File(projectDir, "settings.gradle") << "// another change\n"
+        runGitAdd(projectDir, "settings.gradle")
+
+        then: "the plugin should be up-to-date"
         assertPluginSkipped(runner.build())
+
+        when: "the changes are reverted (the repository becomes clean again)"
+        try (final Git git = Git.open(projectDir)) {
+            git.reset().setMode(ResetCommand.ResetType.HARD).call()
+        }
+
+        then: "the plugin should run again and report the repository as clean"
+        assertPluginExecuted(runner.build())
+        Assertions.assertTrue(generated.readLines().contains("git.dirty=false"), generated.text)
     }
 
     @Test
@@ -165,6 +185,14 @@ class GradleIntegrationTest extends AbstractGradleTest {
 
         then: "the plugin get's executed again"
         assertPluginExecuted(runner.build())
+
+        when: "a tracked file is changed (the repository becomes dirty)"
+        new File(projectDir, "README.md") << "a change\n"
+
+        then: "the configuration cache is reused, but the plugin get's executed again"
+        result = runner.build()
+        Assertions.assertTrue(result.output.contains("Reusing configuration cache"), result.output)
+        assertPluginExecuted(result)
     }
 
     @Test
