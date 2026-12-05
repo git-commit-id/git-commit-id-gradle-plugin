@@ -46,6 +46,30 @@ class GradleIntegrationTest extends AbstractGradleTest {
         assertTaskOutcome(result, shouldSkip ? TaskOutcome.SKIPPED : TaskOutcome.SUCCESS)
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = [
+        "id('io.github.git-commit-id.git-commit-id-gradle-plugin')\n    id('java')",
+        "id('io.github.git-commit-id.git-commit-id-gradle-plugin')"
+    ])
+    void pluginShouldWorkIndependentOfTheJavaPlugin(String plugins) {
+        given: "a dummy project that applies the java plugin after this plugin or not at all"
+        def projectDir = temporaryFolder
+        new File(projectDir, "build.gradle").text = """
+            plugins {
+                ${plugins}
+            }
+        """.stripIndent()
+
+        when: "running the build"
+        def runner = GradleRunner.create()
+                .withPluginClasspath()
+                .withArguments(plugins.contains("java") ? "classes" : GitCommitIdPluginGenerationTask.NAME)
+                .withProjectDir(projectDir)
+
+        then: "the plugin should be executed"
+        assertTaskOutcome(runner.build(), TaskOutcome.SUCCESS)
+    }
+
     @Test
     void upToDateChecksShouldWork() {
         given: "a dummy project"

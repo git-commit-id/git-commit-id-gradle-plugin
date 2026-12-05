@@ -241,12 +241,12 @@ public class GitCommitIdPlugin implements Plugin<Project> {
                         gitSettings.getShouldUseNativeGit()));
             });
 
-        // React to external plugins
+        // React to external plugins (the java plugin might be applied later or not at all)
         // See https://docs.gradle.org/current/userguide/implementing_gradle_plugins.html#reacting_to_plugins
-        project.getTasks().named(JavaPlugin.CLASSES_TASK_NAME).configure(
-            classesTask -> classesTask.dependsOn(taskProvider));
-
         project.getPlugins().withType(JavaPlugin.class, javaPlugin -> {
+            project.getTasks().named(JavaPlugin.CLASSES_TASK_NAME).configure(
+                classesTask -> classesTask.dependsOn(taskProvider));
+
             // Configure processResources to include the generated git.properties
             project.getTasks().named(JavaPlugin.PROCESS_RESOURCES_TASK_NAME).configure(
                 processResourcesTask -> {
