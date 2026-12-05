@@ -169,6 +169,19 @@ public class GitCommitIdPlugin implements Plugin<Project> {
     }
 
     /**
+     * Creates a {@link Provider} for an environment variable. Gradle 6.1+ supports
+     * {@code ProviderFactory#environmentVariable} which is tracked by the configuration cache,
+     * older versions of gradle (that do not support the configuration cache) fall back to a
+     * plain provider.
+     */
+    private static Provider<String> environmentVariable(Project project, String name) {
+        if (GradleVersion.current().compareTo(GradleVersion.version("6.1")) >= 0) {
+            return project.getProviders().environmentVariable(name);
+        }
+        return project.provider(() -> System.getenv(name));
+    }
+
+    /**
      * Apply this plugin to the given target project.
      *
      * @param project The target project
@@ -198,6 +211,9 @@ public class GitCommitIdPlugin implements Plugin<Project> {
             ((ExtensionAware) extension).getExtensions().create(
                 GitCommitIdPluginFilterSettingsExtension.NAME,
                 GitCommitIdPluginFilterSettingsExtension.class);
+        // By default use the SOURCE_DATE_EPOCH (if set) for reproducible builds
+        extension.getReproducibleBuildOutputTimestamp().convention(
+            environmentVariable(project, "SOURCE_DATE_EPOCH"));
         // By default search the project directory and its parents for the .git
         // (e.g. a subproject of a multi-project build)
         gitSettings.getDotGitDirectory().convention(
@@ -256,6 +272,8 @@ public class GitCommitIdPlugin implements Plugin<Project> {
                 task.getProjectVersion().set(
                     project.provider(() -> String.valueOf(project.getVersion())));
                 task.getProjectBaseDir().set(project.getRootDir());
+                task.getReproducibleBuildOutputTimestamp().set(
+                    extension.getReproducibleBuildOutputTimestamp());
                 task.getRepositoryDirty().set(
                     createRepositoryDirtyProvider(project, dotGitDirectory,
                         gitSettings.getShouldUseNativeGit()));

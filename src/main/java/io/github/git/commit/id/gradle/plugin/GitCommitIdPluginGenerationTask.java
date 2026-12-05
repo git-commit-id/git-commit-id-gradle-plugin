@@ -106,6 +106,7 @@ public class GitCommitIdPluginGenerationTask extends DefaultTask {
     private final Property<String> projectVersion;
     private final DirectoryProperty projectBaseDir;
     private final Property<Boolean> repositoryDirty;
+    private final Property<String> reproducibleBuildOutputTimestamp;
 
     /**
      * Creates the task and its (still unset) properties.
@@ -135,6 +136,7 @@ public class GitCommitIdPluginGenerationTask extends DefaultTask {
         this.projectVersion = objects.property(String.class);
         this.projectBaseDir = objects.directoryProperty();
         this.repositoryDirty = objects.property(Boolean.class);
+        this.reproducibleBuildOutputTimestamp = objects.property(String.class);
     }
 
     /**
@@ -391,6 +393,17 @@ public class GitCommitIdPluginGenerationTask extends DefaultTask {
     }
 
     /**
+     * See {@link GitCommitIdPluginExtension#getReproducibleBuildOutputTimestamp()}.
+     *
+     * @return the timestamp for reproducible builds
+     */
+    @Input
+    @Optional
+    public Property<String> getReproducibleBuildOutputTimestamp() {
+        return reproducibleBuildOutputTimestamp;
+    }
+
+    /**
      * The task action that ties it all together and runs the underlying logic of gathering the data
      * and exporting it to the relevant locations.
      */
@@ -488,8 +501,8 @@ public class GitCommitIdPluginGenerationTask extends DefaultTask {
             @Nullable
             @Override
             public Date getReproducibleBuildOutputTimestamp() throws GitCommitIdExecutionException {
-                // TODO
-                return new Date();
+                // null means the current time is used
+                return OutputTimestamps.parse(reproducibleBuildOutputTimestamp.getOrNull());
             }
 
             @Override

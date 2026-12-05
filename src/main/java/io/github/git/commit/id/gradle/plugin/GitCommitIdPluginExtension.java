@@ -72,6 +72,22 @@ public abstract class GitCommitIdPluginExtension {
     public abstract Property<Boolean> getSkip();
 
     /**
+     * Timestamp for reproducible builds
+     * (see <a href="https://reproducible-builds.org/">reproducible-builds.org</a>).
+     * If set, it is used as {@code git.build.time} instead of the current time, so that the
+     * generated output does not change between builds of the same commit.
+     *
+     * <p>The value is either the number of seconds since the epoch (like
+     * <a href="https://reproducible-builds.org/docs/source-date-epoch/">SOURCE_DATE_EPOCH</a>)
+     * or an ISO 8601 timestamp (e.g. {@code 2026-12-05T10:00:00Z} or
+     * {@code 2026-12-05T10:00:00+01:00}).
+     *
+     * <p>By default, the value of the {@code SOURCE_DATE_EPOCH} environment variable is used,
+     * if it is set. Otherwise, the current time is used.
+     */
+    public abstract Property<String> getReproducibleBuildOutputTimestamp();
+
+    /**
      * Setup the default values / conventions for the GitCommitIdPluginExtension.
      *
      * <p>This extension provides basic configuration options. For more advanced settings,
@@ -118,6 +134,5 @@ public abstract class GitCommitIdPluginExtension {
         // commitIdGenerationMode
         // replacementProperties
         // injectIntoSysProperties
-        // projectBuildOutputTimestamp
     }
 }

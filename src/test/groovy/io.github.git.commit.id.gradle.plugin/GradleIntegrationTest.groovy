@@ -241,6 +241,44 @@ class GradleIntegrationTest extends AbstractGradleTest {
         Assertions.assertEquals(message, properties.getProperty("git.commit.message.short"), generated.getText("UTF-8"))
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = [
+        "configured as seconds since the epoch",
+        "configured as ISO 8601 timestamp",
+        "SOURCE_DATE_EPOCH environment variable"
+    ])
+    void reproducibleBuildOutputTimestampShouldBeUsedAsBuildTime(String source) {
+        given: "a dummy project that formats dates in UTC"
+        def projectDir = temporaryFolder
+        def timestamp = ""
+        if (source.contains("epoch")) {
+            timestamp = "reproducibleBuildOutputTimestamp.set('1700000000')"
+        } else if (source.contains("ISO")) {
+            timestamp = "reproducibleBuildOutputTimestamp.set('2023-11-14T23:13:20+01:00')"
+        }
+        new File(projectDir, "build.gradle") << """
+            gitCommitId {
+                ${timestamp}
+                formatSettings {
+                    dateFormatTimeZone.set('UTC')
+                }
+            }
+        """.stripIndent()
+
+        when: "running the plugin"
+        def runner = createRunner(projectDir)
+        if (source.contains("SOURCE_DATE_EPOCH")) {
+            runner.withEnvironment(System.getenv() + [SOURCE_DATE_EPOCH: "1700000000"])
+        }
+        assertPluginExecuted(runner.build())
+
+        then: "the timestamp should be used as build time"
+        def generated = new File(projectDir, "build/git.properties")
+        Assertions.assertTrue(
+            generated.readLines().contains("git.build.time=2023-11-14T22\\:13\\:20+0000"),
+            generated.text)
+    }
+
     @Test
     void upToDateChecksShouldWork() {
         given: "a dummy project"
