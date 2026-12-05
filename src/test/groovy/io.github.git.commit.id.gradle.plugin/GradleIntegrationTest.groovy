@@ -5,6 +5,7 @@ import org.eclipse.jgit.api.ResetCommand
 import org.gradle.testkit.runner.GradleRunner
 import org.gradle.testkit.runner.TaskOutcome
 import org.junit.jupiter.api.Assertions
+import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
@@ -96,6 +97,105 @@ class GradleIntegrationTest extends AbstractGradleTest {
             def props = new Properties()
             jar.getInputStream(entry).withCloseable { props.load(it) }
             Assertions.assertEquals(getAbbrevCommit(projectDir), props.getProperty("git.commit.id.abbrev"))
+        }
+    }
+
+    @Test
+    void subprojectsShouldFindTheGitDirectoryOfTheRootProject() {
+        given: "a multi-project build where only the subproject applies the plugin"
+        def projectDir = temporaryFolder
+        new File(projectDir, "settings.gradle").text = "include 'sub'\n"
+        new File(projectDir, "build.gradle").text = ""
+        new File(projectDir, "sub").mkdirs()
+        new File(projectDir, "sub/build.gradle").text = """
+            plugins {
+                id('java')
+                id('io.github.git-commit-id.git-commit-id-gradle-plugin')
+            }
+        """.stripIndent()
+        runGitAdd(projectDir)
+        runGitCommit(projectDir, "multi-project build")
+        def taskName = ":sub:${GitCommitIdPluginGenerationTask.NAME}"
+        def runner = GradleRunner.create()
+                .withPluginClasspath()
+                .withArguments(taskName)
+                .withProjectDir(projectDir)
+        def generated = new File(projectDir, "sub/build/git.properties")
+
+        when: "running the plugin"
+        assertTaskOutcome(runner.build(), TaskOutcome.SUCCESS, taskName)
+
+        then: "running it again should not run the plugin again"
+        assertTaskOutcome(runner.build(), TaskOutcome.UP_TO_DATE, taskName)
+
+        when: "we add a commit to git"
+        new File(projectDir, "README.md") << "Hello World!\n"
+        runGitAdd(projectDir, "README.md")
+        def commitId = runGitCommit(projectDir, "added readme")
+
+        then: "the plugin should run again and report the new commit"
+        assertTaskOutcome(runner.build(), TaskOutcome.SUCCESS, taskName)
+        Assertions.assertTrue(generated.readLines().contains("git.commit.id.full=${commitId}".toString()), generated.text)
+
+        when: "a tracked file is changed (the repository becomes dirty)"
+        new File(projectDir, "README.md") << "a change\n"
+
+        then: "the plugin should run again and report the repository as dirty"
+        assertTaskOutcome(runner.build(), TaskOutcome.SUCCESS, taskName)
+        Assertions.assertTrue(generated.readLines().contains("git.dirty=true"), generated.text)
+    }
+
+    @Test
+    void linkedWorktreesShouldBeSupported() {
+        given: "a linked worktree (requires the native git executable)"
+        def projectDir = temporaryFolder
+        def worktreeDir = new File(projectDir, "linked-worktree")
+        Assumptions.assumeTrue(
+            runNativeGit(projectDir, "worktree", "add", "-b", "worktree-branch", worktreeDir.absolutePath),
+            "native git with worktree support is required")
+
+        and: "the native git executable is used (JGit does not support linked worktrees)"
+        new File(worktreeDir, "build.gradle") << """
+            gitCommitId {
+                gitSettings {
+                    shouldUseNativeGit.set(true)
+                }
+            }
+        """.stripIndent()
+        def runner = createRunner(worktreeDir)
+        def generated = new File(worktreeDir, "build/git.properties")
+
+        when: "running the plugin in the linked worktree"
+        assertPluginExecuted(runner.build())
+
+        then: "it should report the branch of the worktree"
+        Assertions.assertTrue(generated.readLines().contains("git.branch=worktree-branch"), generated.text)
+
+        and: "running it again should not run the plugin again"
+        assertPluginSkipped(runner.build())
+
+        when: "we add a commit in the worktree"
+        new File(worktreeDir, "README.md") << "Hello World!\n"
+        Assertions.assertTrue(runNativeGit(worktreeDir, "add", "README.md"))
+        Assertions.assertTrue(runNativeGit(worktreeDir,
+            "-c", "user.name=JUnitTest", "-c", "user.email=example@example.com",
+            "commit", "-m", "added readme"))
+
+        then: "the plugin should run again"
+        assertPluginExecuted(runner.build())
+        Assertions.assertTrue(generated.readLines().contains("git.commit.message.short=added readme"), generated.text)
+    }
+
+    private static boolean runNativeGit(File workingDirectory, String... args) {
+        try {
+            def process = new ProcessBuilder(["git"] + args.toList())
+                    .directory(workingDirectory)
+                    .redirectErrorStream(true)
+                    .start()
+            process.inputStream.text
+            return process.waitFor() == 0
+        } catch (IOException ignored) {
+            return false
         }
     }
 

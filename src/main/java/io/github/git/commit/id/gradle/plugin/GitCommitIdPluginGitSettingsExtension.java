@@ -66,7 +66,8 @@ public abstract class GitCommitIdPluginGitSettingsExtension {
      * The information on what git revision your project is built with must come from the
      * git itself.
      * If you'd like to tell the plugin where your {@code .git} directory is, use this setting,
-     * by default this plugin assumes {@code getProjectDirectory()/.git}.
+     * by default this plugin searches the project directory and its parents for a {@code .git}
+     * directory (or file, e.g. for submodules and linked worktrees).
      */
     // @InputDirectory
     public abstract DirectoryProperty getDotGitDirectory();

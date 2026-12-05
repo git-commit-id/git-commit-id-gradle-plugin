@@ -22,6 +22,8 @@ import java.io.IOException;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.Status;
 import org.eclipse.jgit.api.errors.GitAPIException;
+import org.eclipse.jgit.lib.Repository;
+import org.eclipse.jgit.storage.file.FileRepositoryBuilder;
 
 /**
  * Determines if the working tree of a git repository is "dirty", i.e. has uncommitted changes.
@@ -36,7 +38,7 @@ final class GitDirtyState {
     /**
      * Checks if the repository is dirty in the same way as git-commit-id-plugin-core does.
      *
-     * @param dotGitDirectory The git directory of the repository
+     * @param dotGitDirectory The {@code .git} directory (or file) of the repository
      * @param includeUntracked If untracked files should be considered as changes. The native git
      *     implementation ({@code git status -s}) considers them, while the JGit implementation
      *     (like {@code git describe --dirty}) ignores them.
@@ -44,10 +46,16 @@ final class GitDirtyState {
      *     could not be determined (the task itself will report a proper error in that case).
      */
     static boolean isDirty(File dotGitDirectory, boolean includeUntracked) {
-        if (dotGitDirectory == null || !dotGitDirectory.exists()) {
+        File gitDir = GitDirectories.resolveGitDir(dotGitDirectory);
+        if (gitDir == null) {
             return false;
         }
-        try (Git git = Git.open(dotGitDirectory)) {
+        try (Repository repository = new FileRepositoryBuilder()
+                .setGitDir(gitDir)
+                .setWorkTree(dotGitDirectory.getParentFile())
+                .setMustExist(true)
+                .build();
+             Git git = Git.wrap(repository)) {
             Status status = git.status().call();
             boolean hasChanges = !(status.getAdded().isEmpty()
                 && status.getChanged().isEmpty()

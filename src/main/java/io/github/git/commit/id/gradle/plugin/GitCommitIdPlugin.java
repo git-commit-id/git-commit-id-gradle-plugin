@@ -19,6 +19,9 @@ package io.github.git.commit.id.gradle.plugin;
 
 import groovy.lang.Closure;
 import java.io.File;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.Callable;
@@ -195,6 +198,11 @@ public class GitCommitIdPlugin implements Plugin<Project> {
             ((ExtensionAware) extension).getExtensions().create(
                 GitCommitIdPluginFilterSettingsExtension.NAME,
                 GitCommitIdPluginFilterSettingsExtension.class);
+        // By default search the project directory and its parents for the .git
+        // (e.g. a subproject of a multi-project build)
+        gitSettings.getDotGitDirectory().convention(
+            project.getLayout().getProjectDirectory().dir(
+                GitDirectories.findDotGit(project.getProjectDir()).getAbsolutePath()));
         // Task
         // All settings are wired into the task during configuration, the task must not access the
         // project (or the extensions) during execution to stay compatible with the configuration
@@ -210,9 +218,20 @@ public class GitCommitIdPlugin implements Plugin<Project> {
                 // as input. Other changes in the git directory (e.g. the index or the logs)
                 // should not cause the task to re-run.
                 final DirectoryProperty dotGitDirectory = gitSettings.getDotGitDirectory();
-                task.getGitReferenceFiles().from((Callable<FileTree>) () ->
-                    project.fileTree(dotGitDirectory.get().getAsFile(), tree -> tree.include(
-                        "HEAD", "packed-refs", "refs/heads/**", "refs/tags/**")));
+                task.getGitReferenceFiles().from((Callable<List<FileTree>>) () -> {
+                    File dotGit = dotGitDirectory.get().getAsFile();
+                    File gitDir = GitDirectories.resolveGitDir(dotGit);
+                    File commonDir = GitDirectories.resolveCommonDir(dotGit);
+                    if (gitDir == null || commonDir == null) {
+                        return Collections.emptyList();
+                    }
+                    // for a linked worktree the HEAD is worktree specific,
+                    // while the refs are shared with the main working tree
+                    return Arrays.asList(
+                        project.fileTree(gitDir, tree -> tree.include("HEAD")),
+                        project.fileTree(commonDir, tree -> tree.include(
+                            "packed-refs", "refs/heads/**", "refs/tags/**")));
+                });
                 task.getOutput().set(outputSettings.getOutputFile());
                 task.getVerbose().set(extension.getVerbose());
                 task.getPropertyPrefix().set(formatSettings.getPropertyPrefix());
