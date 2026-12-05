@@ -7,7 +7,7 @@ plugins {
     id("com.gradle.plugin-publish") version "2.1.1"
 }
 
-def releaseVersion = "0.0.1"
+def releaseVersion = "0.0.2"
 
 group = "io.github.git-commit-id"
 
