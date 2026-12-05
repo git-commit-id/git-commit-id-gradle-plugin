@@ -9,6 +9,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 
+import java.util.zip.ZipFile
+
 class GradleIntegrationTest extends AbstractGradleTest {
     private GradleRunner createRunner(
             File projectDir,
@@ -68,6 +70,33 @@ class GradleIntegrationTest extends AbstractGradleTest {
 
         then: "the plugin should be executed"
         assertTaskOutcome(runner.build(), TaskOutcome.SUCCESS)
+    }
+
+    @Test
+    void generatedPropertiesShouldBePartOfTheJar() {
+        given: "a dummy java project"
+        def projectDir = temporaryFolder
+
+        when: "building the jar"
+        def runner = GradleRunner.create()
+                .withPluginClasspath()
+                .withArguments("jar")
+                .withProjectDir(projectDir)
+        def result = runner.build()
+
+        then: "the plugin should be executed"
+        assertTaskOutcome(result, TaskOutcome.SUCCESS)
+
+        and: "the jar should contain the generated properties"
+        def jars = new File(projectDir, "build/libs").listFiles()
+        Assertions.assertEquals(1, jars?.length, "Expected exactly one jar in build/libs")
+        try (def jar = new ZipFile(jars[0])) {
+            def entry = jar.getEntry("git.properties")
+            Assertions.assertNotNull(entry, "git.properties is missing in ${jars[0]}")
+            def props = new Properties()
+            jar.getInputStream(entry).withCloseable { props.load(it) }
+            Assertions.assertEquals(getAbbrevCommit(projectDir), props.getProperty("git.commit.id.abbrev"))
+        }
     }
 
     @Test

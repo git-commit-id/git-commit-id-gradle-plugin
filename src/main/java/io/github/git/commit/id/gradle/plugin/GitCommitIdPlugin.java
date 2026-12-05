@@ -32,6 +32,7 @@ import org.gradle.api.provider.Provider;
 import org.gradle.api.tasks.SourceSet;
 import org.gradle.api.tasks.SourceSetContainer;
 import org.gradle.api.tasks.TaskProvider;
+import org.gradle.language.jvm.tasks.ProcessResources;
 import org.gradle.util.GradleVersion;
 import pl.project13.core.GitCommitIdExecutionException;
 import pl.project13.core.util.GenericFileManager;
@@ -248,13 +249,14 @@ public class GitCommitIdPlugin implements Plugin<Project> {
                 classesTask -> classesTask.dependsOn(taskProvider));
 
             // Configure processResources to include the generated git.properties
-            project.getTasks().named(JavaPlugin.PROCESS_RESOURCES_TASK_NAME).configure(
-                processResourcesTask -> {
+            // in the resources (and hence in the jar)
+            project.getTasks().withType(ProcessResources.class)
+                .named(JavaPlugin.PROCESS_RESOURCES_TASK_NAME)
+                .configure(processResourcesTask -> {
                     processResourcesTask.dependsOn(taskProvider);
-                    // Add the output directory as a source for resources
-                    processResourcesTask.getInputs().file(taskProvider.get().getOutput());
-                }
-            );
+                    processResourcesTask.from((Callable<File>) () ->
+                        taskProvider.get().getOutput().get().getAsFile());
+                });
         });
 
         // Expose the generated properties
