@@ -190,10 +190,12 @@ class GradleIntegrationTest extends AbstractGradleTest {
             "native git with worktree support is required")
 
         and: "the native git executable is used (JGit does not support linked worktrees)"
+        // the branch must not be taken from the build environment (e.g. GITHUB_REF on CI)
         new File(worktreeDir, "build.gradle") << """
             gitCommitId {
                 gitSettings {
                     shouldUseNativeGit.set(true)
+                    shouldUseBranchNameFromBuildEnvironment.set(false)
                 }
             }
         """.stripIndent()
