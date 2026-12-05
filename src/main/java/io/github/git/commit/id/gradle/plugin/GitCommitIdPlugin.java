@@ -29,6 +29,7 @@ import org.gradle.api.Plugin;
 import org.gradle.api.Project;
 import org.gradle.api.file.DirectoryProperty;
 import org.gradle.api.file.FileTree;
+import org.gradle.api.file.RegularFile;
 import org.gradle.api.plugins.ExtensionAware;
 import org.gradle.api.plugins.JavaPlugin;
 import org.gradle.api.provider.Provider;
@@ -37,6 +38,7 @@ import org.gradle.api.tasks.SourceSetContainer;
 import org.gradle.api.tasks.TaskProvider;
 import org.gradle.language.jvm.tasks.ProcessResources;
 import org.gradle.util.GradleVersion;
+import pl.project13.core.CommitIdPropertiesOutputFormat;
 import pl.project13.core.GitCommitIdExecutionException;
 import pl.project13.core.util.GenericFileManager;
 
@@ -83,11 +85,16 @@ import pl.project13.core.util.GenericFileManager;
  */
 public class GitCommitIdPlugin implements Plugin<Project> {
     private static final class PropertyExposingClosure extends Closure<String> {
-        private final GitCommitIdPluginGenerationTask task;
+        private final Provider<RegularFile> outputFile;
+        private final Provider<CommitIdPropertiesOutputFormat> outputFormat;
 
-        public PropertyExposingClosure(Object owner, GitCommitIdPluginGenerationTask task) {
+        public PropertyExposingClosure(
+                Object owner,
+                Provider<RegularFile> outputFile,
+                Provider<CommitIdPropertiesOutputFormat> outputFormat) {
             super(owner, owner);
-            this.task = task;
+            this.outputFile = outputFile;
+            this.outputFormat = outputFormat;
         }
 
         @Override
@@ -104,15 +111,15 @@ public class GitCommitIdPlugin implements Plugin<Project> {
 
         private Properties getProps() {
             try {
-                File outputFile = task.getOutput().getAsFile().getOrNull();
-                if (outputFile == null || !outputFile.exists()) {
+                RegularFile output = outputFile.getOrNull();
+                if (output == null || !output.getAsFile().exists()) {
                     // Return empty properties during configuration phase
                     // when file hasn't been generated yet
                     return new Properties();
                 }
                 final Properties p = GenericFileManager.readPropertiesAsUtf8(
-                    task.getOutputFormat().get(),
-                    outputFile
+                    outputFormat.get(),
+                    output.getAsFile()
                 );
                 return p;
             } catch (GitCommitIdExecutionException e) {
@@ -297,9 +304,9 @@ public class GitCommitIdPlugin implements Plugin<Project> {
         });
 
         // Expose the generated properties
-        project
-          .getExtensions()
-          .getExtraProperties()
-            .set("gitProperties", new PropertyExposingClosure(this, taskProvider.get()));
+        // (without creating the task, which is only needed when it gets executed)
+        project.getExtensions().getExtraProperties().set("gitProperties",
+            new PropertyExposingClosure(
+                this, outputSettings.getOutputFile(), outputSettings.getOutputFormat()));
     }
 }

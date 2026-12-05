@@ -76,6 +76,38 @@ class GradleIntegrationTest extends AbstractGradleTest {
         assertTaskOutcome(runner.build(), TaskOutcome.SUCCESS)
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = [
+        "id('io.github.git-commit-id.git-commit-id-gradle-plugin')\n    id('java')",
+        "id('io.github.git-commit-id.git-commit-id-gradle-plugin')"
+    ])
+    void theTaskShouldNotBeCreatedWhenItIsNotNeeded(String plugins) {
+        given: "a dummy project that reports every task that gets created"
+        def projectDir = temporaryFolder
+        def marker = "==============CREATED-TASK=============="
+        new File(projectDir, "build.gradle").text = """
+            plugins {
+                ${plugins}
+            }
+            tasks.configureEach { println("${marker}" + it.name) }
+        """.stripIndent()
+
+        when: "running a build that does not need the plugin"
+        def runner = GradleRunner.create()
+                .withPluginClasspath()
+                .withArguments("help")
+                .withProjectDir(projectDir)
+        def result = runner.build()
+
+        then: "the task of the plugin should not be created"
+        Assertions.assertFalse(
+                result.output.contains("${marker}${GitCommitIdPluginGenerationTask.NAME}"),
+                result.output)
+
+        and: "the build should still report other created tasks (to verify the test setup)"
+        Assertions.assertTrue(result.output.contains("${marker}help"), result.output)
+    }
+
     @Test
     void generatedPropertiesShouldBePartOfTheJar() {
         given: "a dummy java project"
