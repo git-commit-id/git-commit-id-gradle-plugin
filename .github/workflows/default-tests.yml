@@ -139,8 +139,9 @@ jobs:
           # Java 11 compatible, but smoke test with other java versions
           - java_version: '17'
             gradle_version: '7.6.6'
+          # Java 21 requires Gradle 8.5+
           - java_version: '21'
-            gradle_version: '7.6.6'
+            gradle_version: '8.5'
 
     steps:
       - uses: actions/checkout@v7
@@ -173,9 +174,12 @@ jobs:
           repository: git-commit-id/git-commit-id-gradle-debugging
           path: ${{env.TEMP_DIR}}
       - name: Setup Gradle ${{ matrix.gradle_version }}
+        # Point the wrapper to the desired version without running the wrapper task: the gradle
+        # version of the checked out wrapper might not support the java version of the matrix
         run: |
             cd "${{env.TEMP_DIR}}"
-            ./gradlew wrapper --gradle-version ${{ matrix.gradle_version }} --distribution-type bin
+            sed -i -e 's/gradle-[0-9.]*-\(bin\|all\)\.zip/gradle-${{ matrix.gradle_version }}-bin.zip/' \
+                   -e '/^distributionSha256Sum=/d' gradle/wrapper/gradle-wrapper.properties
       - name: Verify Setup of Gradle ${{ matrix.gradle_version }}
         run: |
           cd "${{env.TEMP_DIR}}"
