@@ -19,17 +19,31 @@ package io.github.git.commit.id.gradle.plugin;
 
 import groovy.lang.Closure;
 import java.io.File;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.concurrent.Callable;
+import javax.annotation.Nullable;
 import org.gradle.api.Plugin;
 import org.gradle.api.Project;
+import org.gradle.api.file.DirectoryProperty;
+import org.gradle.api.file.FileTree;
+import org.gradle.api.file.RegularFile;
 import org.gradle.api.plugins.ExtensionAware;
 import org.gradle.api.plugins.JavaPlugin;
+import org.gradle.api.provider.Provider;
 import org.gradle.api.tasks.SourceSet;
 import org.gradle.api.tasks.SourceSetContainer;
 import org.gradle.api.tasks.TaskProvider;
+import org.gradle.language.jvm.tasks.ProcessResources;
+import org.gradle.util.GradleVersion;
+import pl.project13.core.CommitIdPropertiesOutputFormat;
 import pl.project13.core.GitCommitIdExecutionException;
 import pl.project13.core.util.GenericFileManager;
+import pl.project13.core.util.GitDirLocator;
+import pl.project13.core.util.GitDirectories;
 
 /**
  * The GitCommitIdPlugin or also known as git-commit-id-gradle-plugin is a plugin
@@ -74,11 +88,16 @@ import pl.project13.core.util.GenericFileManager;
  */
 public class GitCommitIdPlugin implements Plugin<Project> {
     private static final class PropertyExposingClosure extends Closure<String> {
-        private final GitCommitIdPluginGenerationTask task;
+        private final Provider<RegularFile> outputFile;
+        private final Provider<CommitIdPropertiesOutputFormat> outputFormat;
 
-        public PropertyExposingClosure(Object owner, GitCommitIdPluginGenerationTask task) {
+        public PropertyExposingClosure(
+                Object owner,
+                Provider<RegularFile> outputFile,
+                Provider<CommitIdPropertiesOutputFormat> outputFormat) {
             super(owner, owner);
-            this.task = task;
+            this.outputFile = outputFile;
+            this.outputFormat = outputFormat;
         }
 
         @Override
@@ -95,15 +114,15 @@ public class GitCommitIdPlugin implements Plugin<Project> {
 
         private Properties getProps() {
             try {
-                File outputFile = task.getOutput().getAsFile().getOrNull();
-                if (outputFile == null || !outputFile.exists()) {
+                RegularFile output = outputFile.getOrNull();
+                if (output == null || !output.getAsFile().exists()) {
                     // Return empty properties during configuration phase
                     // when file hasn't been generated yet
                     return new Properties();
                 }
                 final Properties p = GenericFileManager.readPropertiesAsUtf8(
-                    task.getGitCommitIdPluginOutputSettingsExtension().getOutputFormat().get(),
-                    outputFile
+                    outputFormat.get(),
+                    output.getAsFile()
                 );
                 return p;
             } catch (GitCommitIdExecutionException e) {
@@ -142,6 +161,54 @@ public class GitCommitIdPlugin implements Plugin<Project> {
     }
 
     /**
+     * Creates a {@link Provider} that determines on every build if the repository is dirty.
+     * Gradle 6.1+ supports a {@code ValueSource}, which also gets re-computed when the
+     * configuration cache is used. Older versions of gradle (that do not support the
+     * configuration cache) fall back to a plain provider.
+     */
+    private static Provider<Boolean> createRepositoryDirtyProvider(
+            Project project,
+            DirectoryProperty dotGitDirectory,
+            Provider<Boolean> includeUntracked) {
+        if (GradleVersion.current().compareTo(GradleVersion.version("6.1")) >= 0) {
+            return GitDirtyStateValueSourceFactory.create(
+                project, dotGitDirectory, includeUntracked);
+        }
+        return project.provider(() -> GitDirtyState.isDirty(
+            dotGitDirectory.get().getAsFile(), includeUntracked.get()));
+    }
+
+    /**
+     * Looks up the git directories of a project in the same way as git-commit-id-plugin-core does
+     * (this also covers submodules and linked worktrees).
+     *
+     * @param projectDirectory the directory to start the search for a {@code .git} from
+     * @param dotGit the {@code .git} directory (or file) that should be used, if it exists
+     * @return the git directories or {@code null} if no git directory could be found
+     */
+    @Nullable
+    static GitDirectories lookupGitDirectories(File projectDirectory, File dotGit) {
+        try {
+            return new GitDirLocator(projectDirectory, false, false).lookupGitDirectories(dotGit);
+        } catch (GitCommitIdExecutionException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Creates a {@link Provider} for an environment variable. Gradle 6.1+ supports
+     * {@code ProviderFactory#environmentVariable} which is tracked by the configuration cache,
+     * older versions of gradle (that do not support the configuration cache) fall back to a
+     * plain provider.
+     */
+    private static Provider<String> environmentVariable(Project project, String name) {
+        if (GradleVersion.current().compareTo(GradleVersion.version("6.1")) >= 0) {
+            return project.getProviders().environmentVariable(name);
+        }
+        return project.provider(() -> System.getenv(name));
+    }
+
+    /**
      * Apply this plugin to the given target project.
      *
      * @param project The target project
@@ -152,47 +219,119 @@ public class GitCommitIdPlugin implements Plugin<Project> {
             GitCommitIdPluginExtension.NAME,
             GitCommitIdPluginExtension.class);
         // gitCommitId -> outputSettings
-        ((ExtensionAware) extension).getExtensions().create(
-            GitCommitIdPluginOutputSettingsExtension.NAME,
-            GitCommitIdPluginOutputSettingsExtension.class);
+        final GitCommitIdPluginOutputSettingsExtension outputSettings =
+            ((ExtensionAware) extension).getExtensions().create(
+                GitCommitIdPluginOutputSettingsExtension.NAME,
+                GitCommitIdPluginOutputSettingsExtension.class);
         // gitCommitId -> gitSettings
-        ((ExtensionAware) extension).getExtensions().create(
-            GitCommitIdPluginGitSettingsExtension.NAME,
-            GitCommitIdPluginGitSettingsExtension.class);
+        final GitCommitIdPluginGitSettingsExtension gitSettings =
+            ((ExtensionAware) extension).getExtensions().create(
+                GitCommitIdPluginGitSettingsExtension.NAME,
+                GitCommitIdPluginGitSettingsExtension.class);
         // gitCommitId -> formatSettings
-        ((ExtensionAware) extension).getExtensions().create(
-            GitCommitIdPluginFormatSettingsExtension.NAME,
-            GitCommitIdPluginFormatSettingsExtension.class);
+        final GitCommitIdPluginFormatSettingsExtension formatSettings =
+            ((ExtensionAware) extension).getExtensions().create(
+                GitCommitIdPluginFormatSettingsExtension.NAME,
+                GitCommitIdPluginFormatSettingsExtension.class);
         // gitCommitId -> filterSettings
-        ((ExtensionAware) extension).getExtensions().create(
-            GitCommitIdPluginFilterSettingsExtension.NAME,
-            GitCommitIdPluginFilterSettingsExtension.class);
+        final GitCommitIdPluginFilterSettingsExtension filterSettings =
+            ((ExtensionAware) extension).getExtensions().create(
+                GitCommitIdPluginFilterSettingsExtension.NAME,
+                GitCommitIdPluginFilterSettingsExtension.class);
+        // By default use the SOURCE_DATE_EPOCH (if set) for reproducible builds
+        extension.getReproducibleBuildOutputTimestamp().convention(
+            environmentVariable(project, "SOURCE_DATE_EPOCH"));
+        // By default search the project directory and its parents for the .git
+        // (e.g. a subproject of a multi-project build)
+        final File defaultDotGit = new File(project.getProjectDir().getAbsoluteFile(), ".git");
+        final GitDirectories projectGitDirectories =
+            lookupGitDirectories(project.getProjectDir(), defaultDotGit);
+        gitSettings.getDotGitDirectory().convention(
+            project.getLayout().getProjectDirectory().dir(
+                (projectGitDirectories != null
+                    ? projectGitDirectories.getDotGit() : defaultDotGit).getAbsolutePath()));
         // Task
+        // All settings are wired into the task during configuration, the task must not access the
+        // project (or the extensions) during execution to stay compatible with the configuration
+        // cache.
+        final Provider<Boolean> skip = extension.getSkip();
         TaskProvider<GitCommitIdPluginGenerationTask> taskProvider = project.getTasks().register(
             GitCommitIdPluginGenerationTask.NAME,
             GitCommitIdPluginGenerationTask.class,
-            task -> task.onlyIf(ignore -> extension.getSkip().get() == false));
+            task -> {
+                task.onlyIf(ignore -> !skip.get());
+                task.getDotGitDirectory().set(gitSettings.getDotGitDirectory());
+                // Only the files that determine the current commit and the tags are considered
+                // as input. Other changes in the git directory (e.g. the index or the logs)
+                // should not cause the task to re-run.
+                final DirectoryProperty dotGitDirectory = gitSettings.getDotGitDirectory();
+                task.getGitReferenceFiles().from((Callable<List<FileTree>>) () -> {
+                    File dotGit = dotGitDirectory.get().getAsFile();
+                    GitDirectories gitDirectories =
+                        lookupGitDirectories(dotGit.getParentFile(), dotGit);
+                    if (gitDirectories == null) {
+                        return Collections.emptyList();
+                    }
+                    // for a linked worktree the HEAD is worktree specific,
+                    // while the refs are shared with the main working tree
+                    return Arrays.asList(
+                        project.fileTree(gitDirectories.getGitDir(),
+                            tree -> tree.include("HEAD")),
+                        project.fileTree(gitDirectories.getCommonDir(), tree -> tree.include(
+                            "packed-refs", "refs/heads/**", "refs/tags/**")));
+                });
+                task.getOutput().set(outputSettings.getOutputFile());
+                task.getVerbose().set(extension.getVerbose());
+                task.getPropertyPrefix().set(formatSettings.getPropertyPrefix());
+                task.getDateFormat().set(formatSettings.getDateFormat());
+                task.getDateFormatTimeZone().set(formatSettings.getDateFormatTimeZone());
+                task.getExcludeProperties().set(filterSettings.getExcludeProperties());
+                task.getIncludeOnlyProperties().set(filterSettings.getIncludeOnlyProperties());
+                task.getShouldUseNativeGit().set(gitSettings.getShouldUseNativeGit());
+                task.getNativeGitTimeoutInMs().set(gitSettings.getNativeGitTimeoutInMs());
+                task.getAbbrevLength().set(gitSettings.getAbbrevLength());
+                task.getGitDescribeConfig().set(gitSettings.getGitDescribeConfig());
+                task.getShouldUseBranchNameFromBuildEnvironment().set(
+                    gitSettings.getShouldUseBranchNameFromBuildEnvironment());
+                task.getShouldStayOffline().set(gitSettings.getShouldStayOffline());
+                task.getEvaluateOnCommit().set(gitSettings.getEvaluateOnCommit());
+                task.getShouldFailOnNoGitDirectory().set(
+                    gitSettings.getShouldFailOnNoGitDirectory());
+                task.getOutputFormat().set(outputSettings.getOutputFormat());
+                task.getShouldEscapedUnicodeForPropertiesOutput().set(
+                    outputSettings.getShouldEscapedUnicodeForPropertiesOutput());
+                task.getProjectName().set(project.getName());
+                task.getProjectVersion().set(
+                    project.provider(() -> String.valueOf(project.getVersion())));
+                task.getProjectBaseDir().set(project.getRootDir());
+                task.getReproducibleBuildOutputTimestamp().set(
+                    extension.getReproducibleBuildOutputTimestamp());
+                task.getRepositoryDirty().set(
+                    createRepositoryDirtyProvider(project, dotGitDirectory,
+                        gitSettings.getShouldUseNativeGit()));
+            });
 
-        // React to external plugins
+        // React to external plugins (the java plugin might be applied later or not at all)
         // See https://docs.gradle.org/current/userguide/implementing_gradle_plugins.html#reacting_to_plugins
-        project.getTasks().named(JavaPlugin.CLASSES_TASK_NAME).configure(
-            classesTask -> classesTask.dependsOn(taskProvider));
-
         project.getPlugins().withType(JavaPlugin.class, javaPlugin -> {
+            project.getTasks().named(JavaPlugin.CLASSES_TASK_NAME).configure(
+                classesTask -> classesTask.dependsOn(taskProvider));
+
             // Configure processResources to include the generated git.properties
-            project.getTasks().named(JavaPlugin.PROCESS_RESOURCES_TASK_NAME).configure(
-                processResourcesTask -> {
+            // in the resources (and hence in the jar)
+            project.getTasks().withType(ProcessResources.class)
+                .named(JavaPlugin.PROCESS_RESOURCES_TASK_NAME)
+                .configure(processResourcesTask -> {
                     processResourcesTask.dependsOn(taskProvider);
-                    // Add the output directory as a source for resources
-                    processResourcesTask.getInputs().file(taskProvider.get().getOutput());
-                }
-            );
+                    processResourcesTask.from((Callable<File>) () ->
+                        taskProvider.get().getOutput().get().getAsFile());
+                });
         });
 
         // Expose the generated properties
-        project
-          .getExtensions()
-          .getExtraProperties()
-            .set("gitProperties", new PropertyExposingClosure(this, taskProvider.get()));
+        // (without creating the task, which is only needed when it gets executed)
+        project.getExtensions().getExtraProperties().set("gitProperties",
+            new PropertyExposingClosure(
+                this, outputSettings.getOutputFile(), outputSettings.getOutputFormat()));
     }
 }

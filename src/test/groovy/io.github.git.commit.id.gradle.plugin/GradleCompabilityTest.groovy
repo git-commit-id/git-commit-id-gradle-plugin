@@ -1,28 +1,53 @@
 package io.github.git.commit.id.gradle.plugin
 
 import org.gradle.testkit.runner.GradleRunner
+import org.gradle.util.GradleVersion
+import org.junit.jupiter.api.Assumptions
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
 
 import java.util.stream.Stream
 
+/**
+ * Verifies that the plugin works with older (and newer) versions of gradle.
+ *
+ * Those tests download a gradle distribution for every tested version and are therefore not part
+ * of the regular {@code test} task. Run them with {@code ./gradlew gradleCompatibilityTest}.
+ *
+ * Gradle versions before 9.0 are executed on Java 11 (the bytecode level of the plugin and a Java
+ * version that is supported by all of them), the gradle task passes the location of the Java 11
+ * installation via the {@link #JAVA_11_HOME_PROPERTY} system property.
+ */
+@Tag(GradleCompabilityTest.TAG)
 class GradleCompabilityTest extends AbstractGradleTest {
-    @ParameterizedTest
+    static final String TAG = "gradle-compatibility"
+    static final String JAVA_11_HOME_PROPERTY = "gitCommitId.gradleCompatibilityTest.java11Home"
+
+    @ParameterizedTest(name = "Gradle {0} {1}")
     @MethodSource("getGradleTestParams")
     void testPluginSupported(String gradleVersion, List<String> extraExecutionArgs) {
         given: "a dummy project"
         def projectDir = temporaryFolder
 
-        // and: "caching is enabled"
-        // https://docs.gradle.org/current/userguide/build_cache.html#sec:build_cache_enable
-        // new File(projectDir, "gradle.properties") << "org.gradle.caching=true"
+        and: "gradle versions before 9.0 are executed with Java 11"
+        if (GradleVersion.version(gradleVersion) < GradleVersion.version("9.0")) {
+            def java11Home = System.getProperty(JAVA_11_HOME_PROPERTY)
+            Assumptions.assumeTrue(java11Home != null,
+                    "Gradle ${gradleVersion} requires the system property ${JAVA_11_HOME_PROPERTY}")
+            def javaHome = new File(java11Home).absolutePath.replace('\\', '/')
+            new File(projectDir, "gradle.properties") << "org.gradle.java.home=${javaHome}\n"
+        }
 
         when: "running the plugin"
         def runner = GradleRunner.create()
                 .withGradleVersion(gradleVersion)
                 .withPluginClasspath()
-                .withArguments(*extraExecutionArgs, "--stacktrace", "--debug")
+                .withArguments(
+                        ":${GitCommitIdPluginGenerationTask.NAME}".toString(),
+                        "--stacktrace", "--debug",
+                        *extraExecutionArgs)
                 .withProjectDir(projectDir)
 
         then: "the execution should run the plugin"
@@ -35,107 +60,21 @@ class GradleCompabilityTest extends AbstractGradleTest {
     }
 
     private static Stream<Arguments> getGradleTestParams() {
+        def noArgs = Collections.<String>emptyList()
+        def configurationCache = ["--configuration-cache"]
         return Stream.of(
-                Arguments.of("9.4.1", Arrays.asList("${GitCommitIdPluginGenerationTask.NAME}")),
-                /*
-                Arguments.of("9.4.0"),
-                Arguments.of("9.3.1"),
-                Arguments.of("8.14.4"),
-                Arguments.of("9.3.0"),
-                Arguments.of("9.2.1"),
-                Arguments.of("9.2.0"),
-                Arguments.of("9.1.0"),
-                Arguments.of("9.0.0"),
-                Arguments.of("8.14.3"),
-                Arguments.of("7.6.6"),
-                Arguments.of("8.14.2"),
-                Arguments.of("7.6.5"),
-                Arguments.of("8.14.1"),
-                Arguments.of("8.14"),
-                Arguments.of("8.13"),
-                Arguments.of("8.12.1"),
-                Arguments.of("8.12"),
-                Arguments.of("8.11.1"),
-                Arguments.of("8.11"),
-                Arguments.of("8.10.2"),
-                Arguments.of("8.10.1"),
-                Arguments.of("8.10"),
-                Arguments.of("8.9"),
-                Arguments.of("8.8"),
-                Arguments.of("8.7"),
-                Arguments.of("7.6.4"),
-                Arguments.of("8.6"),
-                Arguments.of("8.5"),
-                Arguments.of("8.4"),
-                Arguments.of("7.6.3"),
-                Arguments.of("8.3"),
-                Arguments.of("8.2.1"),
-                Arguments.of("8.2"),
-                Arguments.of("7.6.2"),
-                Arguments.of("8.1.1"),
-                Arguments.of("8.1"),
-                Arguments.of("8.0.2"),
-                Arguments.of("8.0.1"),
-                Arguments.of("8.0"),
-                Arguments.of("7.6.1"),
-                Arguments.of("7.6"),
-                Arguments.of("7.5.1"),
-                Arguments.of("7.5"),
-                Arguments.of("7.4.2"),
-                Arguments.of("7.4.1"),
-                Arguments.of("7.4"),
-                Arguments.of("7.3.3"),
-                Arguments.of("7.3.2"),
-                Arguments.of("7.3.1"),
-                Arguments.of("7.3"),
-                Arguments.of("7.2"),
-                Arguments.of("7.1.1"),
-                Arguments.of("7.1"),
-                Arguments.of("7.0.2"),
-                Arguments.of("7.0.1"),
-                Arguments.of("7.0"),
-                Arguments.of("6.9.4"),
-                Arguments.of("6.9.3"),
-                Arguments.of("6.9.2"),
-                Arguments.of("6.9.1"),
-                Arguments.of("6.9"),
-                Arguments.of("6.8.3"),
-                Arguments.of("6.8.2"),
-                Arguments.of("6.8.1"),
-                Arguments.of("6.8"),
-                Arguments.of("6.7.1"),
-                Arguments.of("6.7"),
-                Arguments.of("6.6.1"),
-                Arguments.of("6.6"),
-                Arguments.of("6.5.1"),
-                Arguments.of("6.5"),
-                Arguments.of("6.4.1"),
-                Arguments.of("6.4"),
-                Arguments.of("6.3"),
-                Arguments.of("6.2.2"),
-                Arguments.of("6.2.1"),
-                Arguments.of("6.2"),
-                Arguments.of("6.1.1"),
-                Arguments.of("6.1"),
-                Arguments.of("6.0.1"),
-                Arguments.of("6.0"),
-                Arguments.of("5.6.4"),
-                Arguments.of("5.6.3"),
-                Arguments.of("5.6.2"),
-                Arguments.of("5.6.1"),
-                Arguments.of("5.6"),
-                Arguments.of("5.5.1"),
-                Arguments.of("5.5"),
-                Arguments.of("5.4.1"),
-                Arguments.of("5.4"),
-                Arguments.of("5.3.1"),
-                Arguments.of("5.3"),
-                Arguments.of("5.2.1"),
-                Arguments.of("5.2"),
-                Arguments.of("5.1"),
-                // Doesn't support conventions: https://docs.gradle.org/5.1/release-notes.html#specify-a-convention-for-a-property
-                Arguments.of("5.0"),
-                 */
+                // 5.0 - 5.2 are not supported:
+                // Extension injection is only supported for 5.3 and onwards https://github.com/gradle/gradle/issues/24947
+                Arguments.of("5.3.1", noArgs),
+                // the last version without the ValueSource API
+                Arguments.of("6.0", noArgs),
+                Arguments.of("6.1", noArgs),
+                Arguments.of("6.9.4", noArgs),
+                Arguments.of("7.6.6", noArgs),
+                Arguments.of("8.14.4", noArgs),
+                Arguments.of("8.14.4", configurationCache),
+                Arguments.of("9.9.3", noArgs),
+                Arguments.of("9.9.3", configurationCache),
         )
     }
 }

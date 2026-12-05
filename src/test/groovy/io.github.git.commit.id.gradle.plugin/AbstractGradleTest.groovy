@@ -36,7 +36,7 @@ class AbstractGradleTest {
         runGitCommit(projectDir)
     }
 
-    protected void runGitAdd(File projectDir, String filePattern = "*") {
+    protected void runGitAdd(File projectDir, String filePattern = ".") {
         try (final Git git = Git.open(projectDir)) {
             git.add().addFilepattern(filePattern).call()
         }

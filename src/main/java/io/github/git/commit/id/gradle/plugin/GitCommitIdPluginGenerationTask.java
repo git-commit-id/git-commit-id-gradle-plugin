@@ -28,12 +28,18 @@ import java.util.function.Supplier;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import org.gradle.api.DefaultTask;
+import org.gradle.api.file.ConfigurableFileCollection;
 import org.gradle.api.file.DirectoryProperty;
 import org.gradle.api.file.RegularFileProperty;
-import org.gradle.api.plugins.ExtensionAware;
+import org.gradle.api.model.ObjectFactory;
+import org.gradle.api.provider.ListProperty;
+import org.gradle.api.provider.Property;
+import org.gradle.api.provider.Provider;
 import org.gradle.api.tasks.CacheableTask;
-import org.gradle.api.tasks.InputDirectory;
+import org.gradle.api.tasks.Input;
+import org.gradle.api.tasks.InputFiles;
 import org.gradle.api.tasks.Internal;
+import org.gradle.api.tasks.Optional;
 import org.gradle.api.tasks.OutputFile;
 import org.gradle.api.tasks.PathSensitive;
 import org.gradle.api.tasks.PathSensitivity;
@@ -51,6 +57,21 @@ import pl.project13.core.util.BuildFileChangeListener;
  * If you wish to change any configuration you may refer to the
  * {@link GitCommitIdPluginExtension} class in the API documentation.
  * If you are interested in the plugin itself you may refer to {@link GitCommitIdPlugin}.
+ *
+ * <p>All settings are wired from the {@link GitCommitIdPluginExtension} into the properties of
+ * this task when the task is configured (see
+ * {@link io.github.git.commit.id.gradle.plugin.GitCommitIdPlugin}). The task itself never accesses
+ * the {@code Project} during execution, which keeps it compatible with the configuration cache.
+ *
+ * <p>The task is considered "up-to-date" unless
+ * <ul>
+ *   <li>the git references change (a new commit, a branch switch, a new or moved tag),</li>
+ *   <li>the repository changes from clean to dirty or vice versa,</li>
+ *   <li>any of the plugin settings, the project name or the project version change, or</li>
+ *   <li>the generated output file was modified or deleted.</li>
+ * </ul>
+ * Further changes in an already dirty working tree or the git index (e.g. {@code git add}) on
+ * purpose do not trigger a re-run.
  */
 @CacheableTask
 public class GitCommitIdPluginGenerationTask extends DefaultTask {
@@ -62,65 +83,324 @@ public class GitCommitIdPluginGenerationTask extends DefaultTask {
     public static final String PLUGIN_EXECUTION_MESSAGE =
         "Executing GitCommitIdPlugin to gather relevant properties";
 
-    /**
-     * The {@link GitCommitIdPluginExtension} that serves as configuration of the plugin / task.
-     *
-     * @return The {@link GitCommitIdPluginExtension}
-     */
-    @Internal
-    public GitCommitIdPluginExtension getGitCommitIdPluginExtension() {
-        return getProject().getExtensions().findByType(GitCommitIdPluginExtension.class);
-    }
-
-    @Internal
-    public GitCommitIdPluginOutputSettingsExtension getGitCommitIdPluginOutputSettingsExtension() {
-        return ((ExtensionAware) getGitCommitIdPluginExtension()).getExtensions()
-            .findByType(GitCommitIdPluginOutputSettingsExtension.class);
-    }
-
-    @Internal
-    public GitCommitIdPluginGitSettingsExtension getGitCommitIdPluginGitSettingsExtension() {
-        return ((ExtensionAware) getGitCommitIdPluginExtension()).getExtensions()
-            .findByType(GitCommitIdPluginGitSettingsExtension.class);
-    }
-
-    @Internal
-    public GitCommitIdPluginFormatSettingsExtension getGitCommitIdPluginFormatSettingsExtension() {
-        return ((ExtensionAware) getGitCommitIdPluginExtension()).getExtensions()
-            .findByType(GitCommitIdPluginFormatSettingsExtension.class);
-    }
-
-    @Internal
-    public GitCommitIdPluginFilterSettingsExtension getGitCommitIdPluginFilterSettingsExtension() {
-        return ((ExtensionAware) getGitCommitIdPluginExtension()).getExtensions()
-            .findByType(GitCommitIdPluginFilterSettingsExtension.class);
-    }
+    private final DirectoryProperty dotGitDirectory;
+    private final ConfigurableFileCollection gitReferenceFiles;
+    private final RegularFileProperty output;
+    private final Property<Boolean> verbose;
+    private final Property<String> propertyPrefix;
+    private final Property<String> dateFormat;
+    private final Property<String> dateFormatTimeZone;
+    private final ListProperty<String> excludeProperties;
+    private final ListProperty<String> includeOnlyProperties;
+    private final Property<Boolean> shouldUseNativeGit;
+    private final Property<Long> nativeGitTimeoutInMs;
+    private final Property<Integer> abbrevLength;
+    private final Property<GitDescribeConfig> gitDescribeConfig;
+    private final Property<Boolean> shouldUseBranchNameFromBuildEnvironment;
+    private final Property<Boolean> shouldStayOffline;
+    private final Property<String> evaluateOnCommit;
+    private final Property<Boolean> shouldFailOnNoGitDirectory;
+    private final Property<CommitIdPropertiesOutputFormat> outputFormat;
+    private final Property<Boolean> shouldEscapedUnicodeForPropertiesOutput;
+    private final Property<String> projectName;
+    private final Property<String> projectVersion;
+    private final DirectoryProperty projectBaseDir;
+    private final Property<Boolean> repositoryDirty;
+    private final Property<String> reproducibleBuildOutputTimestamp;
 
     /**
-     * Since we are generating "git" information this task needs to specify the git-directory
-     * as input. The input can then be used by gradle to determine if the task is "up-to-date"
-     * or needs to re-run. As general expectation we can assume that the task should be "up-to-date"
-     * when there are no changes in the underlying git directory.
-     *
-     * @return The git directory that shall be used to generate the "git" information
+     * Creates the task and its (still unset) properties.
      */
-    @InputDirectory
+    public GitCommitIdPluginGenerationTask() {
+        ObjectFactory objects = getProject().getObjects();
+        this.dotGitDirectory = objects.directoryProperty();
+        this.gitReferenceFiles = objects.fileCollection();
+        this.output = objects.fileProperty();
+        this.verbose = objects.property(Boolean.class);
+        this.propertyPrefix = objects.property(String.class);
+        this.dateFormat = objects.property(String.class);
+        this.dateFormatTimeZone = objects.property(String.class);
+        this.excludeProperties = objects.listProperty(String.class);
+        this.includeOnlyProperties = objects.listProperty(String.class);
+        this.shouldUseNativeGit = objects.property(Boolean.class);
+        this.nativeGitTimeoutInMs = objects.property(Long.class);
+        this.abbrevLength = objects.property(Integer.class);
+        this.gitDescribeConfig = objects.property(GitDescribeConfig.class);
+        this.shouldUseBranchNameFromBuildEnvironment = objects.property(Boolean.class);
+        this.shouldStayOffline = objects.property(Boolean.class);
+        this.evaluateOnCommit = objects.property(String.class);
+        this.shouldFailOnNoGitDirectory = objects.property(Boolean.class);
+        this.outputFormat = objects.property(CommitIdPropertiesOutputFormat.class);
+        this.shouldEscapedUnicodeForPropertiesOutput = objects.property(Boolean.class);
+        this.projectName = objects.property(String.class);
+        this.projectVersion = objects.property(String.class);
+        this.projectBaseDir = objects.directoryProperty();
+        this.repositoryDirty = objects.property(Boolean.class);
+        this.reproducibleBuildOutputTimestamp = objects.property(String.class);
+    }
+
+    /**
+     * The git directory that shall be used to generate the "git" information.
+     * Not an input by itself, since any change in it (e.g. the index or the logs) would cause the
+     * task to re-run; see {@link #getGitReferenceFiles()} for what is considered as input.
+     *
+     * @return The git directory
+     */
+    @Internal
+    public DirectoryProperty getDotGitDirectory() {
+        return dotGitDirectory;
+    }
+
+    /**
+     * The files within the git directory that determine the current commit and the tags,
+     * i.e. {@code HEAD}, {@code packed-refs}, {@code refs/heads/**} and {@code refs/tags/**}.
+     * The input is used by gradle to determine if the task is "up-to-date" or needs to re-run.
+     *
+     * @return The git reference files
+     */
+    @InputFiles
     @PathSensitive(PathSensitivity.RELATIVE)
-    public DirectoryProperty getInput() {
-        return getGitCommitIdPluginGitSettingsExtension().getDotGitDirectory();
+    public ConfigurableFileCollection getGitReferenceFiles() {
+        return gitReferenceFiles;
     }
 
     /**
      * The plugin allows to generate a "properties" file. For gradle's "up-to-date" checks
-     * we need to specify it as output. The file is optional, but gradle can handle that.
+     * we need to specify it as output.
      *
-     * @return
-     *     The optional "properties" file that can be used to store the generated
-     *     properties in a file.
+     * @return The "properties" file that is used to store the generated properties.
      */
     @OutputFile
     public RegularFileProperty getOutput() {
-        return getGitCommitIdPluginOutputSettingsExtension().getOutputFile();
+        return output;
+    }
+
+    /**
+     * See {@link GitCommitIdPluginExtension#getVerbose()}.
+     *
+     * @return whether the plugin should log verbose
+     */
+    @Internal
+    public Property<Boolean> getVerbose() {
+        return verbose;
+    }
+
+    /**
+     * See {@link GitCommitIdPluginFormatSettingsExtension#getPropertyPrefix()}.
+     *
+     * @return the property prefix
+     */
+    @Input
+    public Property<String> getPropertyPrefix() {
+        return propertyPrefix;
+    }
+
+    /**
+     * See {@link GitCommitIdPluginFormatSettingsExtension#getDateFormat()}.
+     *
+     * @return the date format
+     */
+    @Input
+    public Property<String> getDateFormat() {
+        return dateFormat;
+    }
+
+    /**
+     * See {@link GitCommitIdPluginFormatSettingsExtension#getDateFormatTimeZone()}.
+     *
+     * @return the time zone of the date format
+     */
+    @Input
+    public Property<String> getDateFormatTimeZone() {
+        return dateFormatTimeZone;
+    }
+
+    /**
+     * See {@link GitCommitIdPluginFilterSettingsExtension#getExcludeProperties()}.
+     *
+     * @return the properties to exclude
+     */
+    @Input
+    public ListProperty<String> getExcludeProperties() {
+        return excludeProperties;
+    }
+
+    /**
+     * See {@link GitCommitIdPluginFilterSettingsExtension#getIncludeOnlyProperties()}.
+     *
+     * @return the properties to include only
+     */
+    @Input
+    public ListProperty<String> getIncludeOnlyProperties() {
+        return includeOnlyProperties;
+    }
+
+    /**
+     * See {@link GitCommitIdPluginGitSettingsExtension#getShouldUseNativeGit()}.
+     *
+     * @return whether the native git executable should be used
+     */
+    @Input
+    public Property<Boolean> getShouldUseNativeGit() {
+        return shouldUseNativeGit;
+    }
+
+    /**
+     * See {@link GitCommitIdPluginGitSettingsExtension#getNativeGitTimeoutInMs()}.
+     *
+     * @return the timeout for the native git executable
+     */
+    @Internal
+    public Property<Long> getNativeGitTimeoutInMs() {
+        return nativeGitTimeoutInMs;
+    }
+
+    /**
+     * See {@link GitCommitIdPluginGitSettingsExtension#getAbbrevLength()}.
+     *
+     * @return the length of the abbreviated commit id
+     */
+    @Input
+    public Property<Integer> getAbbrevLength() {
+        return abbrevLength;
+    }
+
+    /**
+     * See {@link GitCommitIdPluginGitSettingsExtension#getGitDescribeConfig()}.
+     *
+     * @return the git describe configuration
+     */
+    @Internal
+    public Property<GitDescribeConfig> getGitDescribeConfig() {
+        return gitDescribeConfig;
+    }
+
+    /**
+     * The {@link GitDescribeConfig} is not {@code Serializable}, hence its string representation
+     * is used as input for gradle's "up-to-date" checks.
+     *
+     * @return the string representation of {@link #getGitDescribeConfig()}
+     */
+    @Input
+    public Provider<String> getGitDescribeConfigAsString() {
+        return gitDescribeConfig.map(GitDescribeConfig::toString);
+    }
+
+    /**
+     * See
+     * {@link GitCommitIdPluginGitSettingsExtension#getShouldUseBranchNameFromBuildEnvironment()}.
+     *
+     * @return whether the branch name should be taken from the build environment
+     */
+    @Input
+    public Property<Boolean> getShouldUseBranchNameFromBuildEnvironment() {
+        return shouldUseBranchNameFromBuildEnvironment;
+    }
+
+    /**
+     * See {@link GitCommitIdPluginGitSettingsExtension#getShouldStayOffline()}.
+     *
+     * @return whether the plugin should stay offline
+     */
+    @Input
+    public Property<Boolean> getShouldStayOffline() {
+        return shouldStayOffline;
+    }
+
+    /**
+     * See {@link GitCommitIdPluginGitSettingsExtension#getEvaluateOnCommit()}.
+     *
+     * @return the commit the information should be gathered for
+     */
+    @Input
+    public Property<String> getEvaluateOnCommit() {
+        return evaluateOnCommit;
+    }
+
+    /**
+     * See {@link GitCommitIdPluginGitSettingsExtension#getShouldFailOnNoGitDirectory()}.
+     *
+     * @return whether the plugin should fail when no git directory is found
+     */
+    @Input
+    public Property<Boolean> getShouldFailOnNoGitDirectory() {
+        return shouldFailOnNoGitDirectory;
+    }
+
+    /**
+     * See {@link GitCommitIdPluginOutputSettingsExtension#getOutputFormat()}.
+     *
+     * @return the format of the generated file
+     */
+    @Input
+    public Property<CommitIdPropertiesOutputFormat> getOutputFormat() {
+        return outputFormat;
+    }
+
+    /**
+     * See {@code shouldEscapedUnicodeForPropertiesOutput} of
+     * {@link GitCommitIdPluginOutputSettingsExtension}.
+     *
+     * @return whether unicode should be escaped in the generated properties file
+     */
+    @Input
+    public Property<Boolean> getShouldEscapedUnicodeForPropertiesOutput() {
+        return shouldEscapedUnicodeForPropertiesOutput;
+    }
+
+    /**
+     * The name of the project.
+     *
+     * @return the name of the project
+     */
+    @Input
+    public Property<String> getProjectName() {
+        return projectName;
+    }
+
+    /**
+     * The version of the project.
+     *
+     * @return the version of the project
+     */
+    @Input
+    @Optional
+    public Property<String> getProjectVersion() {
+        return projectVersion;
+    }
+
+    /**
+     * The root directory of the project.
+     *
+     * @return the root directory of the project
+     */
+    @Internal
+    public DirectoryProperty getProjectBaseDir() {
+        return projectBaseDir;
+    }
+
+    /**
+     * If the repository currently has uncommitted changes. It is re-computed on every build and
+     * makes sure the task re-runs when the repository changes from clean to dirty (or vice versa),
+     * so that the generated {@code git.dirty} property does not get stale. Further changes in an
+     * already dirty working tree do not cause a re-run.
+     *
+     * @return If the repository currently has uncommitted changes
+     */
+    @Input
+    public Property<Boolean> getRepositoryDirty() {
+        return repositoryDirty;
+    }
+
+    /**
+     * See {@link GitCommitIdPluginExtension#getReproducibleBuildOutputTimestamp()}.
+     *
+     * @return the timestamp for reproducible builds
+     */
+    @Input
+    @Optional
+    public Property<String> getReproducibleBuildOutputTimestamp() {
+        return reproducibleBuildOutputTimestamp;
     }
 
     /**
@@ -134,40 +414,39 @@ public class GitCommitIdPluginGenerationTask extends DefaultTask {
 
     private void runThePlugin() {
         getLogger().debug(PLUGIN_EXECUTION_MESSAGE);
-        GitCommitIdPluginExtension extension = getGitCommitIdPluginExtension();
-        boolean verbose = extension.getVerbose().get();
+        boolean isVerbose = verbose.get();
         final LogInterface log = new LogInterface() {
             @Override
             public void debug(String msg) {
-                if (verbose) {
+                if (isVerbose) {
                     getLogger().debug(msg);
                 }
             }
 
             @Override
             public void info(String msg) {
-                if (verbose) {
+                if (isVerbose) {
                     getLogger().info(msg);
                 }
             }
 
             @Override
             public void warn(String msg) {
-                if (verbose) {
+                if (isVerbose) {
                     getLogger().warn(msg);
                 }
             }
 
             @Override
             public void error(String msg) {
-                if (verbose) {
+                if (isVerbose) {
                     getLogger().error(msg);
                 }
             }
 
             @Override
             public void error(String msg, Throwable t) {
-                if (verbose) {
+                if (isVerbose) {
                     getLogger().error(msg, t);
                 }
             }
@@ -181,7 +460,7 @@ public class GitCommitIdPluginGenerationTask extends DefaultTask {
 
             @Override
             public Supplier<String> supplyProjectVersion() {
-                return () -> getProject().getVersion().toString();
+                return () -> projectVersion.getOrElse("unspecified");
             }
 
             @Nonnull
@@ -193,62 +472,57 @@ public class GitCommitIdPluginGenerationTask extends DefaultTask {
             @Nonnull
             @Override
             public String getDateFormat() {
-                return getGitCommitIdPluginFormatSettingsExtension()
-                    .getDateFormat().get();
+                return dateFormat.get();
             }
 
             @Nonnull
             @Override
             public String getDateFormatTimeZone() {
-                return getGitCommitIdPluginFormatSettingsExtension()
-                    .getDateFormatTimeZone().get();
+                return dateFormatTimeZone.get();
             }
 
             @Nonnull
             @Override
             public String getPrefixDot() {
-                String trimmedPrefix = getGitCommitIdPluginFormatSettingsExtension()
-                    .getPropertyPrefix().get().trim();
+                String trimmedPrefix = propertyPrefix.get().trim();
                 return trimmedPrefix.equals("") ? "" : trimmedPrefix + ".";
             }
 
             @Override
             public List<String> getExcludeProperties() {
-                return getGitCommitIdPluginFilterSettingsExtension()
-                    .getExcludeProperties().get();
+                return excludeProperties.get();
             }
 
             @Override
             public List<String> getIncludeOnlyProperties() {
-                return getGitCommitIdPluginFilterSettingsExtension()
-                  .getIncludeOnlyProperties().get();
+                return includeOnlyProperties.get();
             }
 
             @Nullable
             @Override
             public Date getReproducibleBuildOutputTimestamp() throws GitCommitIdExecutionException {
-                // TODO
-                return new Date();
+                // null means the current time is used
+                return OutputTimestamps.parse(reproducibleBuildOutputTimestamp.getOrNull());
             }
 
             @Override
             public boolean useNativeGit() {
-                return getGitCommitIdPluginGitSettingsExtension().getShouldUseNativeGit().get();
+                return shouldUseNativeGit.get();
             }
 
             @Override
             public long getNativeGitTimeoutInMs() {
-                return getGitCommitIdPluginGitSettingsExtension().getNativeGitTimeoutInMs().get();
+                return nativeGitTimeoutInMs.get();
             }
 
             @Override
             public int getAbbrevLength() {
-                return getGitCommitIdPluginGitSettingsExtension().getAbbrevLength().get();
+                return abbrevLength.get();
             }
 
             @Override
             public GitDescribeConfig getGitDescribe() {
-                return getGitCommitIdPluginGitSettingsExtension().getGitDescribeConfig().get();
+                return gitDescribeConfig.get();
             }
 
             @Override
@@ -258,24 +532,22 @@ public class GitCommitIdPluginGenerationTask extends DefaultTask {
 
             @Override
             public boolean getUseBranchNameFromBuildEnvironment() {
-                return getGitCommitIdPluginGitSettingsExtension()
-                  .getShouldUseBranchNameFromBuildEnvironment().get();
+                return shouldUseBranchNameFromBuildEnvironment.get();
             }
 
             @Override
             public boolean isOffline() {
-                return getGitCommitIdPluginGitSettingsExtension().getShouldStayOffline().get();
+                return shouldStayOffline.get();
             }
 
             @Override
             public String getEvaluateOnCommit() {
-                return getGitCommitIdPluginGitSettingsExtension().getEvaluateOnCommit().get();
+                return evaluateOnCommit.get();
             }
 
             @Override
             public File getDotGitDirectory() {
-                return getGitCommitIdPluginGitSettingsExtension()
-                  .getDotGitDirectory().get().getAsFile();
+                return dotGitDirectory.get().getAsFile();
             }
 
             @Override
@@ -299,9 +571,7 @@ public class GitCommitIdPluginGenerationTask extends DefaultTask {
 
             @Override
             public CommitIdPropertiesOutputFormat getPropertiesOutputFormat() {
-                return getGitCommitIdPluginOutputSettingsExtension()
-                  .getOutputFormat()
-                  .get();
+                return outputFormat.get();
             }
 
             @Override
@@ -313,44 +583,34 @@ public class GitCommitIdPluginGenerationTask extends DefaultTask {
 
             @Override
             public String getProjectName() {
-                return getProject().getName();
+                return projectName.get();
             }
 
             @Override
             public File getProjectBaseDir() {
-                return getProject().getRootDir();
+                return projectBaseDir.get().getAsFile();
             }
 
             @Override
             public File getGenerateGitPropertiesFile() {
-                return getGitCommitIdPluginOutputSettingsExtension()
-                  .getOutputFile()
-                  .get().getAsFile();
+                return output.get().getAsFile();
             }
 
             @Override
             public Charset getPropertiesSourceCharset() {
-                Charset sourceCharset = StandardCharsets.UTF_8;
-                // TODO project.getProperties().getProperty("project.build.sourceEncoding");
-                String sourceEncoding = null;
-                if (null != sourceEncoding) {
-                    sourceCharset = Charset.forName(sourceEncoding);
-                } else {
-                    sourceCharset = Charset.defaultCharset();
-                }
-                return sourceCharset;
+                // Always use UTF-8 (independent of the platform encoding), which is also what is
+                // used to read the generated file (see GitCommitIdPlugin.PropertyExposingClosure)
+                return StandardCharsets.UTF_8;
             }
 
             @Override
             public boolean shouldPropertiesEscapeUnicode() {
-                return getGitCommitIdPluginOutputSettingsExtension()
-                  .getShouldEscapedUnicodeForPropertiesOutput().get();
+                return shouldEscapedUnicodeForPropertiesOutput.get();
             }
 
             @Override
             public boolean shouldFailOnNoGitDirectory() {
-                return getGitCommitIdPluginGitSettingsExtension()
-                  .getShouldFailOnNoGitDirectory().get();
+                return shouldFailOnNoGitDirectory.get();
             }
 
             @Override
@@ -363,21 +623,6 @@ public class GitCommitIdPluginGenerationTask extends DefaultTask {
         try {
             Properties properties = new Properties();
             pl.project13.core.GitCommitIdPlugin.runPlugin(cb, properties);
-            // When we want to use it as TaskInput or something,
-            // it should be convert to a hashmap, excluding build_time
-            /*
-            var prefix = getGitCommitIdPluginFormatSettingsExtension().getPropertyPrefix().get();
-            HashMap<String, String> hm = new HashMap<>();
-            for (Map.Entry<Object, Object> e : properties.entrySet()) {
-                String key = (String) e.getKey();
-                // DO NOT EXPOSE BUILD_TIME, otherwise up-to-date checks will not work
-                if (key.startsWith(prefix) && key.endsWith(GitCommitPropertyConstant.BUILD_TIME)) {
-                    hm.put(key, "");
-                } else {
-                    hm.put(key, (String) e.getValue());
-                }
-            }
-             */
         } catch (GitCommitIdExecutionException e) {
             throw new RuntimeException(e);
         }

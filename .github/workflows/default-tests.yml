@@ -24,6 +24,9 @@ jobs:
     runs-on: ubuntu-latest
     needs: checkstyle
     strategy:
+      # limit the parallel jobs to avoid being rate limited (HTTP 429) when downloading
+      # gradle distributions and dependencies
+      max-parallel: 3
       matrix:
         java_version: [
           # versions that no longer receive public updates are commented out
@@ -68,6 +71,28 @@ jobs:
       - name: Build with Gradle
         run: ./gradlew clean build
 
+  gradle-compatibility-test:
+    name: Run gradle compatibility test
+    runs-on: ubuntu-latest
+    needs: checkstyle
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Set up JDK 11 and 17
+        # Gradle versions before 9.0 are tested with Java 11,
+        # the last listed version (17) is used to run the build
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'zulu'
+          java-version: |
+            11
+            17
+          java-package: jdk
+      - name: Run the gradle compatibility test
+        # make the JDK 11 from setup-java available as toolchain
+        run: ./gradlew gradleCompatibilityTest -Porg.gradle.java.installations.fromEnv=JAVA_HOME_11_X64
+
   integration-test:
     name: Run integration test with Java ${{ matrix.java_version }} and Gradle ${{ matrix.gradle_version }}
     runs-on: ubuntu-latest
@@ -75,6 +100,9 @@ jobs:
     continue-on-error: true
     strategy:
       fail-fast: false
+      # limit the parallel jobs to avoid being rate limited (HTTP 429) when downloading
+      # gradle distributions and dependencies
+      max-parallel: 3
       matrix:
         include:
           # Java 27 requires Gradle 9.8+, Java 26 requires Gradle 9.4+
@@ -117,8 +145,9 @@ jobs:
           # Java 11 compatible, but smoke test with other java versions
           - java_version: '17'
             gradle_version: '7.6.6'
+          # Java 21 requires Gradle 8.5+
           - java_version: '21'
-            gradle_version: '7.6.6'
+            gradle_version: '8.5'
 
     steps:
       - uses: actions/checkout@v7
@@ -151,9 +180,12 @@ jobs:
           repository: git-commit-id/git-commit-id-gradle-debugging
           path: ${{env.TEMP_DIR}}
       - name: Setup Gradle ${{ matrix.gradle_version }}
+        # Point the wrapper to the desired version without running the wrapper task: the gradle
+        # version of the checked out wrapper might not support the java version of the matrix
         run: |
             cd "${{env.TEMP_DIR}}"
-            ./gradlew wrapper --gradle-version ${{ matrix.gradle_version }} --distribution-type bin
+            sed -i -e 's/gradle-[0-9.]*-\(bin\|all\)\.zip/gradle-${{ matrix.gradle_version }}-bin.zip/' \
+                   -e '/^distributionSha256Sum=/d' gradle/wrapper/gradle-wrapper.properties
       - name: Verify Setup of Gradle ${{ matrix.gradle_version }}
         run: |
           cd "${{env.TEMP_DIR}}"
