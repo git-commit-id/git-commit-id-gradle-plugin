@@ -26,22 +26,24 @@ jobs:
     strategy:
       matrix:
         java_version: [
+          # versions that no longer receive public updates are commented out
           '11',
-          '12',
-          '13',
-          '14',
-          '15',
-          '16',
+          # '12',
+          # '13',
+          # '14',
+          # '15',
+          # '16',
           '17',
-          '18',
-          '19',
-          '20',
+          # '18',
+          # '19',
+          # '20',
           '21',
-          '22',
-          '23',
-          '24',
+          # '22',
+          # '23',
+          # '24',
           '25',
-          '26'
+          # '26',
+          '27'
         ]
     steps:
       - uses: actions/checkout@v6
