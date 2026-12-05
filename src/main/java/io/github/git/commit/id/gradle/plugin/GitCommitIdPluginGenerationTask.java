@@ -19,6 +19,7 @@ package io.github.git.commit.id.gradle.plugin;
 
 import java.io.File;
 import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -584,8 +585,9 @@ public class GitCommitIdPluginGenerationTask extends DefaultTask {
 
             @Override
             public Charset getPropertiesSourceCharset() {
-                // TODO project.getProperties().getProperty("project.build.sourceEncoding");
-                return Charset.defaultCharset();
+                // Always use UTF-8 (independent of the platform encoding), which is also what is
+                // used to read the generated file (see GitCommitIdPlugin.PropertyExposingClosure)
+                return StandardCharsets.UTF_8;
             }
 
             @Override

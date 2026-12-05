@@ -8,7 +8,10 @@ import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.ValueSource
+import pl.project13.core.CommitIdPropertiesOutputFormat
+import pl.project13.core.util.GenericFileManager
 
 import java.util.zip.ZipFile
 
@@ -197,6 +200,45 @@ class GradleIntegrationTest extends AbstractGradleTest {
         } catch (IOException ignored) {
             return false
         }
+    }
+
+    @ParameterizedTest
+    @EnumSource(CommitIdPropertiesOutputFormat.class)
+    void generatedPropertiesShouldBeWrittenAsUtf8IndependentOfThePlatformEncoding(
+            CommitIdPropertiesOutputFormat outputFormat) {
+        given: "a commit message with non-ascii characters"
+        def projectDir = temporaryFolder
+        def message = "\u00dcmlaut \u00e4\u00f6\u00fc \u20ac"
+        new File(projectDir, "README.md") << "Hello World!\n"
+        runGitAdd(projectDir, "README.md")
+        runGitCommit(projectDir, message)
+
+        and: "the configured output format"
+        new File(projectDir, "build.gradle") << """
+            gitCommitId {
+                outputSettings {
+                    outputFormat.set(pl.project13.core.CommitIdPropertiesOutputFormat.${outputFormat.name()})
+                }
+            }
+        """.stripIndent()
+
+        and: "gradle runs with a platform encoding other than UTF-8"
+        new File(projectDir, "gradle.properties") << "org.gradle.jvmargs=-Dfile.encoding=ISO-8859-1\n"
+
+        when: "running the plugin"
+        assertPluginExecuted(createRunner(projectDir).build())
+
+        then: "the generated file should be UTF-8 encoded"
+        def generated = new File(projectDir, "build/git.properties")
+        def properties = new Properties()
+        if (outputFormat == CommitIdPropertiesOutputFormat.PROPERTIES) {
+            // git-commit-id-plugin-core (6.2.2) reads the PROPERTIES format as ISO-8859-1,
+            // although it writes it as UTF-8, hence read it manually
+            generated.withReader("UTF-8") { properties.load(it) }
+        } else {
+            properties = GenericFileManager.readPropertiesAsUtf8(outputFormat, generated)
+        }
+        Assertions.assertEquals(message, properties.getProperty("git.commit.message.short"), generated.getText("UTF-8"))
     }
 
     @Test
