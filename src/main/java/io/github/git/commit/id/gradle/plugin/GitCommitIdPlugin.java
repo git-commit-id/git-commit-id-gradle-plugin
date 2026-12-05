@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.Callable;
+import javax.annotation.Nullable;
 import org.gradle.api.Plugin;
 import org.gradle.api.Project;
 import org.gradle.api.file.DirectoryProperty;
@@ -41,6 +42,8 @@ import org.gradle.util.GradleVersion;
 import pl.project13.core.CommitIdPropertiesOutputFormat;
 import pl.project13.core.GitCommitIdExecutionException;
 import pl.project13.core.util.GenericFileManager;
+import pl.project13.core.util.GitDirLocator;
+import pl.project13.core.util.GitDirectories;
 
 /**
  * The GitCommitIdPlugin or also known as git-commit-id-gradle-plugin is a plugin
@@ -176,6 +179,23 @@ public class GitCommitIdPlugin implements Plugin<Project> {
     }
 
     /**
+     * Looks up the git directories of a project in the same way as git-commit-id-plugin-core does
+     * (this also covers submodules and linked worktrees).
+     *
+     * @param projectDirectory the directory to start the search for a {@code .git} from
+     * @param dotGit the {@code .git} directory (or file) that should be used, if it exists
+     * @return the git directories or {@code null} if no git directory could be found
+     */
+    @Nullable
+    static GitDirectories lookupGitDirectories(File projectDirectory, File dotGit) {
+        try {
+            return new GitDirLocator(projectDirectory, false, false).lookupGitDirectories(dotGit);
+        } catch (GitCommitIdExecutionException e) {
+            return null;
+        }
+    }
+
+    /**
      * Creates a {@link Provider} for an environment variable. Gradle 6.1+ supports
      * {@code ProviderFactory#environmentVariable} which is tracked by the configuration cache,
      * older versions of gradle (that do not support the configuration cache) fall back to a
@@ -223,9 +243,13 @@ public class GitCommitIdPlugin implements Plugin<Project> {
             environmentVariable(project, "SOURCE_DATE_EPOCH"));
         // By default search the project directory and its parents for the .git
         // (e.g. a subproject of a multi-project build)
+        final File defaultDotGit = new File(project.getProjectDir().getAbsoluteFile(), ".git");
+        final GitDirectories projectGitDirectories =
+            lookupGitDirectories(project.getProjectDir(), defaultDotGit);
         gitSettings.getDotGitDirectory().convention(
             project.getLayout().getProjectDirectory().dir(
-                GitDirectories.findDotGit(project.getProjectDir()).getAbsolutePath()));
+                (projectGitDirectories != null
+                    ? projectGitDirectories.getDotGit() : defaultDotGit).getAbsolutePath()));
         // Task
         // All settings are wired into the task during configuration, the task must not access the
         // project (or the extensions) during execution to stay compatible with the configuration
@@ -243,16 +267,17 @@ public class GitCommitIdPlugin implements Plugin<Project> {
                 final DirectoryProperty dotGitDirectory = gitSettings.getDotGitDirectory();
                 task.getGitReferenceFiles().from((Callable<List<FileTree>>) () -> {
                     File dotGit = dotGitDirectory.get().getAsFile();
-                    File gitDir = GitDirectories.resolveGitDir(dotGit);
-                    File commonDir = GitDirectories.resolveCommonDir(dotGit);
-                    if (gitDir == null || commonDir == null) {
+                    GitDirectories gitDirectories =
+                        lookupGitDirectories(dotGit.getParentFile(), dotGit);
+                    if (gitDirectories == null) {
                         return Collections.emptyList();
                     }
                     // for a linked worktree the HEAD is worktree specific,
                     // while the refs are shared with the main working tree
                     return Arrays.asList(
-                        project.fileTree(gitDir, tree -> tree.include("HEAD")),
-                        project.fileTree(commonDir, tree -> tree.include(
+                        project.fileTree(gitDirectories.getGitDir(),
+                            tree -> tree.include("HEAD")),
+                        project.fileTree(gitDirectories.getCommonDir(), tree -> tree.include(
                             "packed-refs", "refs/heads/**", "refs/tags/**")));
                 });
                 task.getOutput().set(outputSettings.getOutputFile());

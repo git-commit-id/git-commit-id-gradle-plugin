@@ -24,6 +24,7 @@ import org.eclipse.jgit.api.Status;
 import org.eclipse.jgit.api.errors.GitAPIException;
 import org.eclipse.jgit.lib.Repository;
 import org.eclipse.jgit.storage.file.FileRepositoryBuilder;
+import pl.project13.core.util.GitDirectories;
 
 /**
  * Determines if the working tree of a git repository is "dirty", i.e. has uncommitted changes.
@@ -46,13 +47,14 @@ final class GitDirtyState {
      *     could not be determined (the task itself will report a proper error in that case).
      */
     static boolean isDirty(File dotGitDirectory, boolean includeUntracked) {
-        File gitDir = GitDirectories.resolveGitDir(dotGitDirectory);
-        if (gitDir == null) {
+        GitDirectories gitDirectories = GitCommitIdPlugin.lookupGitDirectories(
+            dotGitDirectory.getParentFile(), dotGitDirectory);
+        if (gitDirectories == null) {
             return false;
         }
         try (Repository repository = new FileRepositoryBuilder()
-                .setGitDir(gitDir)
-                .setWorkTree(dotGitDirectory.getParentFile())
+                .setGitDir(gitDirectories.getGitDir())
+                .setWorkTree(gitDirectories.getDotGit().getParentFile())
                 .setMustExist(true)
                 .build();
              Git git = Git.wrap(repository)) {

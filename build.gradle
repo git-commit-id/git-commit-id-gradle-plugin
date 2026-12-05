@@ -40,7 +40,7 @@ ext {
 
 dependencies {
     implementation gradleApi()
-    implementation 'io.github.git-commit-id:git-commit-id-plugin-core:6.2.2'
+    implementation 'io.github.git-commit-id:git-commit-id-plugin-core:6.2.3'
 
     // keep all JUnit artifacts on the same version (dependabot bumps the BOM in a single PR)
     testImplementation platform('org.junit:junit-bom:6.1.3')
