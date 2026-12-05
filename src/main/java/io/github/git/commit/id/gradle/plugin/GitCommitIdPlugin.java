@@ -41,7 +41,7 @@ import pl.project13.core.util.GenericFileManager;
  * <a href="https://reproducible-builds.org/docs/definition/">reproducible build</a>.
  *
  *
- * <h1>Usage</h1>
+ * <h2>Usage</h2>
  * To make use of the plugin you must apply the plugin in your `build.gradle` as mentioned in the
  * <a href="https://docs.gradle.org/current/userguide/plugins.html#sec:plugins_block">gradle documentation</a>:
  *
@@ -67,7 +67,7 @@ import pl.project13.core.util.GenericFileManager;
  *     <li>{@code PATCH} version when you make backwards compatible bug fixes</li>
  * </ul>
  *
- * <h1>Configuration</h1>
+ * <h2>Configuration</h2>
  * Refer to the {@link GitCommitIdPluginExtension} class in the API documentation.
  * If you are interested in the task that generates the actual information refer
  * to {@link GitCommitIdPluginGenerationTask}.
