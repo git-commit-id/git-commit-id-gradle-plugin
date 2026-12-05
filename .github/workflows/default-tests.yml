@@ -68,6 +68,28 @@ jobs:
       - name: Build with Gradle
         run: ./gradlew clean build
 
+  gradle-compatibility-test:
+    name: Run gradle compatibility test
+    runs-on: ubuntu-latest
+    needs: checkstyle
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Set up JDK 11 and 17
+        # Gradle versions before 9.0 are tested with Java 11,
+        # the last listed version (17) is used to run the build
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'zulu'
+          java-version: |
+            11
+            17
+          java-package: jdk
+      - name: Run the gradle compatibility test
+        # make the JDK 11 from setup-java available as toolchain
+        run: ./gradlew gradleCompatibilityTest -Porg.gradle.java.installations.fromEnv=JAVA_HOME_11_X64
+
   integration-test:
     name: Run integration test with Java ${{ matrix.java_version }} and Gradle ${{ matrix.gradle_version }}
     runs-on: ubuntu-latest

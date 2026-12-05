@@ -65,6 +65,33 @@ tasks.withType(Test) {
     }
 }
 
+// The compatibility tests download a gradle distribution for every tested gradle version,
+// they are therefore not part of the regular test task (run them via gradleCompatibilityTest)
+def gradleCompatibilityTag = 'gradle-compatibility'
+tasks.named('test', Test) {
+    useJUnitPlatform {
+        excludeTags gradleCompatibilityTag
+    }
+}
+
+tasks.register('gradleCompatibilityTest', Test) {
+    description = 'Runs the plugin with various (older) gradle versions.'
+    group = 'verification'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform {
+        includeTags gradleCompatibilityTag
+    }
+    // Gradle versions before 9.0 run on Java 11 (the bytecode level of the plugin)
+    def java11Launcher = javaToolchains.launcherFor {
+        languageVersion = JavaLanguageVersion.of(jdkCompileVersion)
+    }
+    jvmArgumentProviders.add({
+        def java11Home = java11Launcher.get().metadata.installationPath.asFile.absolutePath
+        ["-DgitCommitId.gradleCompatibilityTest.java11Home=${java11Home}".toString()]
+    } as CommandLineArgumentProvider)
+}
+
 // The tests run on jdkTestVersion (see the javaLauncher above) and JUnit 6 requires Java 17+,
 // only the main code has to stay compatible with jdkCompileVersion.
 configurations.matching { it.name in ['testCompileClasspath', 'testRuntimeClasspath'] }.configureEach {
