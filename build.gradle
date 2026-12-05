@@ -29,12 +29,16 @@ repositories {
 }
 
 ext {
+    // bytecode level of the plugin: keeps the plugin usable with Gradle 5.x - 8.x running on Java 11
     jdkCompileVersion = 11
+    // JDK used to compile: recent Gradle 9.x versions ship their API (gradleApi()) as Java 17
+    // class files which a Java 11 compiler can not read
+    jdkToolchainVersion = 17
 }
 
 dependencies {
     implementation gradleApi()
-    implementation 'io.github.git-commit-id:git-commit-id-plugin-core:6.2.0'
+    implementation 'io.github.git-commit-id:git-commit-id-plugin-core:6.2.2'
 
     testImplementation 'org.junit.jupiter:junit-jupiter-params:5.11.3'
     testImplementation 'org.junit.jupiter:junit-jupiter-api:5.11.0'
@@ -85,7 +89,7 @@ java {
     withJavadocJar()
     withSourcesJar()
     toolchain {
-        languageVersion.set(JavaLanguageVersion.of("${jdkCompileVersion}"))
+        languageVersion.set(JavaLanguageVersion.of("${jdkToolchainVersion}"))
     }
 }
 
