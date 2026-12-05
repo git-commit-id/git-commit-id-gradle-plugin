@@ -1,5 +1,6 @@
 package io.github.git.commit.id.gradle.plugin
 
+import org.eclipse.jgit.api.Git
 import org.gradle.testkit.runner.GradleRunner
 import org.gradle.testkit.runner.TaskOutcome
 import org.junit.jupiter.api.Assertions
@@ -70,6 +71,100 @@ class GradleIntegrationTest extends AbstractGradleTest {
         and: "the plugin get's executed again"
         result = runner.build()
         assertPluginExecuted(result)
+    }
+
+    @Test
+    void changesInTheIndexOrWorkingTreeShouldNotRunThePluginAgain() {
+        given: "a dummy project where the plugin already ran"
+        def projectDir = temporaryFolder
+        def runner = createRunner(projectDir)
+        assertPluginExecuted(runner.build())
+
+        when: "a file is changed in the working tree"
+        new File(projectDir, "README.md") << "Hello World!\n"
+
+        then: "the plugin should be up-to-date"
+        assertPluginSkipped(runner.build())
+
+        when: "the file is added to the git index (but not committed)"
+        runGitAdd(projectDir, "README.md")
+
+        then: "the plugin should still be up-to-date"
+        assertPluginSkipped(runner.build())
+    }
+
+    @Test
+    void switchingTheBranchOrAddingATagShouldRunThePluginAgain() {
+        given: "a dummy project where the plugin already ran"
+        def projectDir = temporaryFolder
+        def runner = createRunner(projectDir)
+        assertPluginExecuted(runner.build())
+
+        when: "another branch (pointing to the same commit) gets checked out"
+        try (final Git git = Git.open(projectDir)) {
+            git.checkout().setCreateBranch(true).setName("other-branch").call()
+        }
+
+        then: "the plugin should run again"
+        assertPluginExecuted(runner.build())
+        assertPluginSkipped(runner.build())
+
+        when: "a tag is added"
+        try (final Git git = Git.open(projectDir)) {
+            git.tag().setName("v1.0").setAnnotated(false).call()
+        }
+
+        then: "the plugin should run again"
+        assertPluginExecuted(runner.build())
+    }
+
+    @Test
+    void changingTheConfigurationShouldRunThePluginAgain() {
+        given: "a dummy project where the plugin already ran"
+        def projectDir = temporaryFolder
+        def runner = createRunner(projectDir)
+        assertPluginExecuted(runner.build())
+        def expectedGenerated = projectDir.toPath().resolve("build/git.properties").toFile()
+        Assertions.assertTrue(expectedGenerated.readLines().any { it.startsWith("git.commit.id.abbrev=") })
+
+        when: "the configuration of the plugin changes"
+        new File(projectDir, "build.gradle") << """
+            gitCommitId {
+                formatSettings {
+                    propertyPrefix.set("custom")
+                }
+            }
+        """.stripIndent()
+
+        then: "the plugin should run again and use the new configuration"
+        assertPluginExecuted(runner.build())
+        Assertions.assertTrue(expectedGenerated.readLines().any { it.startsWith("custom.commit.id.abbrev=") })
+    }
+
+    @Test
+    void configurationCacheShouldWork() {
+        given: "a dummy project"
+        def projectDir = temporaryFolder
+
+        when: "running the plugin with the configuration cache"
+        def runner = createRunner(projectDir, ["--configuration-cache"])
+
+        then: "the execution should run the plugin"
+        def result = runner.build()
+        assertPluginExecuted(result)
+
+        and: "running it again should reuse the configuration cache and not run the plugin again"
+        result = runner.build()
+        Assertions.assertTrue(result.output.contains("Reusing configuration cache"), result.output)
+        assertPluginSkipped(result)
+
+        when: "we add a commit to git"
+        new File(projectDir, "README.md") << "Hello World!\n"
+        runGitAdd(projectDir, "README.md")
+        runGitCommit(projectDir, "added readme")
+
+        then: "the plugin get's executed again"
+        assertPluginExecuted(runner.build())
     }
 
     @Test

@@ -21,10 +21,14 @@ import groovy.lang.Closure;
 import java.io.File;
 import java.util.Map;
 import java.util.Properties;
+import java.util.concurrent.Callable;
 import org.gradle.api.Plugin;
 import org.gradle.api.Project;
+import org.gradle.api.file.DirectoryProperty;
+import org.gradle.api.file.FileTree;
 import org.gradle.api.plugins.ExtensionAware;
 import org.gradle.api.plugins.JavaPlugin;
+import org.gradle.api.provider.Provider;
 import org.gradle.api.tasks.SourceSet;
 import org.gradle.api.tasks.SourceSetContainer;
 import org.gradle.api.tasks.TaskProvider;
@@ -102,7 +106,7 @@ public class GitCommitIdPlugin implements Plugin<Project> {
                     return new Properties();
                 }
                 final Properties p = GenericFileManager.readPropertiesAsUtf8(
-                    task.getGitCommitIdPluginOutputSettingsExtension().getOutputFormat().get(),
+                    task.getOutputFormat().get(),
                     outputFile
                 );
                 return p;
@@ -152,26 +156,68 @@ public class GitCommitIdPlugin implements Plugin<Project> {
             GitCommitIdPluginExtension.NAME,
             GitCommitIdPluginExtension.class);
         // gitCommitId -> outputSettings
-        ((ExtensionAware) extension).getExtensions().create(
-            GitCommitIdPluginOutputSettingsExtension.NAME,
-            GitCommitIdPluginOutputSettingsExtension.class);
+        final GitCommitIdPluginOutputSettingsExtension outputSettings =
+            ((ExtensionAware) extension).getExtensions().create(
+                GitCommitIdPluginOutputSettingsExtension.NAME,
+                GitCommitIdPluginOutputSettingsExtension.class);
         // gitCommitId -> gitSettings
-        ((ExtensionAware) extension).getExtensions().create(
-            GitCommitIdPluginGitSettingsExtension.NAME,
-            GitCommitIdPluginGitSettingsExtension.class);
+        final GitCommitIdPluginGitSettingsExtension gitSettings =
+            ((ExtensionAware) extension).getExtensions().create(
+                GitCommitIdPluginGitSettingsExtension.NAME,
+                GitCommitIdPluginGitSettingsExtension.class);
         // gitCommitId -> formatSettings
-        ((ExtensionAware) extension).getExtensions().create(
-            GitCommitIdPluginFormatSettingsExtension.NAME,
-            GitCommitIdPluginFormatSettingsExtension.class);
+        final GitCommitIdPluginFormatSettingsExtension formatSettings =
+            ((ExtensionAware) extension).getExtensions().create(
+                GitCommitIdPluginFormatSettingsExtension.NAME,
+                GitCommitIdPluginFormatSettingsExtension.class);
         // gitCommitId -> filterSettings
-        ((ExtensionAware) extension).getExtensions().create(
-            GitCommitIdPluginFilterSettingsExtension.NAME,
-            GitCommitIdPluginFilterSettingsExtension.class);
+        final GitCommitIdPluginFilterSettingsExtension filterSettings =
+            ((ExtensionAware) extension).getExtensions().create(
+                GitCommitIdPluginFilterSettingsExtension.NAME,
+                GitCommitIdPluginFilterSettingsExtension.class);
         // Task
+        // All settings are wired into the task during configuration, the task must not access the
+        // project (or the extensions) during execution to stay compatible with the configuration
+        // cache.
+        final Provider<Boolean> skip = extension.getSkip();
         TaskProvider<GitCommitIdPluginGenerationTask> taskProvider = project.getTasks().register(
             GitCommitIdPluginGenerationTask.NAME,
             GitCommitIdPluginGenerationTask.class,
-            task -> task.onlyIf(ignore -> extension.getSkip().get() == false));
+            task -> {
+                task.onlyIf(ignore -> !skip.get());
+                task.getDotGitDirectory().set(gitSettings.getDotGitDirectory());
+                // Only the files that determine the current commit and the tags are considered
+                // as input. Other changes in the git directory (e.g. the index or the logs)
+                // should not cause the task to re-run.
+                final DirectoryProperty dotGitDirectory = gitSettings.getDotGitDirectory();
+                task.getGitReferenceFiles().from((Callable<FileTree>) () ->
+                    project.fileTree(dotGitDirectory.get().getAsFile(), tree -> tree.include(
+                        "HEAD", "packed-refs", "refs/heads/**", "refs/tags/**")));
+                task.getOutput().set(outputSettings.getOutputFile());
+                task.getVerbose().set(extension.getVerbose());
+                task.getPropertyPrefix().set(formatSettings.getPropertyPrefix());
+                task.getDateFormat().set(formatSettings.getDateFormat());
+                task.getDateFormatTimeZone().set(formatSettings.getDateFormatTimeZone());
+                task.getExcludeProperties().set(filterSettings.getExcludeProperties());
+                task.getIncludeOnlyProperties().set(filterSettings.getIncludeOnlyProperties());
+                task.getShouldUseNativeGit().set(gitSettings.getShouldUseNativeGit());
+                task.getNativeGitTimeoutInMs().set(gitSettings.getNativeGitTimeoutInMs());
+                task.getAbbrevLength().set(gitSettings.getAbbrevLength());
+                task.getGitDescribeConfig().set(gitSettings.getGitDescribeConfig());
+                task.getShouldUseBranchNameFromBuildEnvironment().set(
+                    gitSettings.getShouldUseBranchNameFromBuildEnvironment());
+                task.getShouldStayOffline().set(gitSettings.getShouldStayOffline());
+                task.getEvaluateOnCommit().set(gitSettings.getEvaluateOnCommit());
+                task.getShouldFailOnNoGitDirectory().set(
+                    gitSettings.getShouldFailOnNoGitDirectory());
+                task.getOutputFormat().set(outputSettings.getOutputFormat());
+                task.getShouldEscapedUnicodeForPropertiesOutput().set(
+                    outputSettings.getShouldEscapedUnicodeForPropertiesOutput());
+                task.getProjectName().set(project.getName());
+                task.getProjectVersion().set(
+                    project.provider(() -> String.valueOf(project.getVersion())));
+                task.getProjectBaseDir().set(project.getRootDir());
+            });
 
         // React to external plugins
         // See https://docs.gradle.org/current/userguide/implementing_gradle_plugins.html#reacting_to_plugins
