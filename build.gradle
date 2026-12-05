@@ -29,7 +29,11 @@ repositories {
 }
 
 ext {
+    // bytecode level of the plugin: keeps the plugin usable with Gradle 5.x - 8.x running on Java 11
     jdkCompileVersion = 11
+    // JDK used to compile: recent Gradle 9.x versions ship their API (gradleApi()) as Java 17
+    // class files which a Java 11 compiler can not read
+    jdkToolchainVersion = 17
 }
 
 dependencies {
@@ -85,7 +89,7 @@ java {
     withJavadocJar()
     withSourcesJar()
     toolchain {
-        languageVersion.set(JavaLanguageVersion.of("${jdkCompileVersion}"))
+        languageVersion.set(JavaLanguageVersion.of("${jdkToolchainVersion}"))
     }
 }
 

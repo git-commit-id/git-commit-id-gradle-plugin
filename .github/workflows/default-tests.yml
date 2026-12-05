@@ -58,9 +58,10 @@ jobs:
       - name: Downgrade gradle wrapper
         # Gradle 8.14.4 only supports up to Java 23
         # Java 26 (major version 70) requires Gradle 9.4+
+        # Java 27 (major version 71) requires Gradle 9.8+
         run: |
           if [ "${{ matrix.java_version }}" -ge 24 ]; then
-            sed -i 's/gradle-[0-9.]*-\(bin\|all\)\.zip/gradle-9.4.0-\1.zip/' gradle/wrapper/gradle-wrapper.properties
+            sed -i 's/gradle-[0-9.]*-\(bin\|all\)\.zip/gradle-9.9.3-\1.zip/' gradle/wrapper/gradle-wrapper.properties
           else
             sed -i 's/gradle-[0-9.]*-\(bin\|all\)\.zip/gradle-8.14.4-\1.zip/' gradle/wrapper/gradle-wrapper.properties
           fi
@@ -76,7 +77,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Java 27 requires Gradle 9.8+, Java 26 requires Gradle 9.4+
+          - java_version: '27'
+            gradle_version: '9.9.3'
+          - java_version: '25'
+            gradle_version: '9.9.3'
           # Java 17 with latest Gradle versions (9.x requires 17+)
+          - java_version: '17'
+            gradle_version: '9.9.3'
           - java_version: '17'
             gradle_version: '9.4.0'
           - java_version: '17'
@@ -125,9 +133,10 @@ jobs:
       - name: Downgrade gradle wrapper
         # Gradle 8.14.4 only supports up to Java 23
         # Java 26 (major version 70) requires Gradle 9.4+
+        # Java 27 (major version 71) requires Gradle 9.8+
         run: |
           if [ "${{ matrix.java_version }}" -ge 24 ]; then
-            sed -i 's/gradle-[0-9.]*-\(bin\|all\)\.zip/gradle-9.4.0-\1.zip/' gradle/wrapper/gradle-wrapper.properties
+            sed -i 's/gradle-[0-9.]*-\(bin\|all\)\.zip/gradle-9.9.3-\1.zip/' gradle/wrapper/gradle-wrapper.properties
           else
             sed -i 's/gradle-[0-9.]*-\(bin\|all\)\.zip/gradle-8.14.4-\1.zip/' gradle/wrapper/gradle-wrapper.properties
           fi
